@@ -1,0 +1,6 @@
+{
+  "name": "Wrestling News",
+  "description": "منصة أخبار المصارعة الحرة واللقطات الحصرية بتجربة تفاعلية فورية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
