@@ -62,6 +62,19 @@ async function startServer() {
     res.sendFile(manifestPath);
   });
 
+  // Serve Android Digital Asset Links for Google Play TWA full-screen verification
+  app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+    const assetLinksPath = path.resolve(
+      __dirname,
+      process.env.NODE_ENV === 'production' ? 'dist' : 'public',
+      '.well-known',
+      'assetlinks.json'
+    );
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.sendFile(assetLinksPath);
+  });
+
   // Serve uploaded wrestling clips & images with byte-range support
   app.use(
     '/uploads',
@@ -73,6 +86,153 @@ async function startServer() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
+  });
+
+  app.get('/store-kit', (_req: Request, res: Response) => {
+    const sections = [
+      {
+        heading: '1. لقطات الواجهة للمراجعة والرفع على المتاجر (App Review & Stores)',
+        items: [
+          {
+            title: 'واجهة الأخبار الرئيسية (عربي)',
+            file: '/src/assets/images/review_ui_feed_1796828849983.jpg',
+            name: 'wrestling-news-review-feed.jpg',
+          },
+          {
+            title: 'واجهة نشر خبر ورفع فيديو (عربي)',
+            file: '/src/assets/images/review_ui_compose_1796828851808.jpg',
+            name: 'wrestling-news-review-compose.jpg',
+          },
+          {
+            title: 'لقطة المتجر 1 — الشاشة الرئيسية',
+            file: '/src/assets/images/store_screen_home_1796828206038.jpg',
+            name: 'wrestling-news-screenshot-1-home.jpg',
+          },
+          {
+            title: 'لقطة المتجر 2 — صفحة اللقطات',
+            file: '/src/assets/images/store_screen_clips_1796828205324.jpg',
+            name: 'wrestling-news-screenshot-2-clips.jpg',
+          },
+          {
+            title: 'لقطة المتجر 3 — الاستكشاف والترند',
+            file: '/src/assets/images/store_screen_explore_1796828208486.jpg',
+            name: 'wrestling-news-screenshot-3-explore.jpg',
+          },
+          {
+            title: 'لقطة المتجر 4 — النشر ورفع اللقطات',
+            file: '/src/assets/images/store_screen_compose_1796828208488.jpg',
+            name: 'wrestling-news-screenshot-4-compose.jpg',
+          },
+        ],
+      },
+      {
+        heading: '2. صور الترويج لمنصتي X وتيك توك (Social & TikTok Ads)',
+        items: [
+          {
+            title: 'بانر الترويج لمنصة X / تويتر (16:9)',
+            file: '/src/assets/images/promo_x_card_1796828850534.jpg',
+            name: 'wrestling-news-promo-x-16x9.jpg',
+          },
+          {
+            title: 'بوستر تيك توك / ريلز — الأخبار العاجلة (9:16)',
+            file: '/src/assets/images/ad_poster_breaking_1796828670347.jpg',
+            name: 'wrestling-news-tiktok-breaking-9x16.jpg',
+          },
+          {
+            title: 'بوستر تيك توك / ريلز — لقطات المصارعة (9:16)',
+            file: '/src/assets/images/ad_poster_clips_1796828670730.jpg',
+            name: 'wrestling-news-tiktok-clips-9x16.jpg',
+          },
+          {
+            title: 'بوستر تيك توك الترويجي (9:16)',
+            file: '/src/assets/images/promo_tiktok_vertical_1796828851268.jpg',
+            name: 'wrestling-news-promo-tiktok-9x16.jpg',
+          },
+          {
+            title: 'تصميم مربع للمنشورات (1:1)',
+            file: '/src/assets/images/ad_square_social_1796828670741.jpg',
+            name: 'wrestling-news-social-square-1x1.jpg',
+          },
+          {
+            title: 'بانر المجتمع والأخبار (16:9)',
+            file: '/src/assets/images/ad_banner_community_1796828671274.jpg',
+            name: 'wrestling-news-community-16x9.jpg',
+          },
+        ],
+      },
+      {
+        heading: '3. أصول المتجر الرسمية (Feature Graphic & App Icon)',
+        items: [
+          {
+            title: 'البانر الدعائي للمتجر (16:9)',
+            file: '/src/assets/images/promo_feature_graphic_1796828142436.jpg',
+            name: 'wrestling-news-feature-graphic.jpg',
+          },
+          {
+            title: 'بوستر عرض الأخبار للمتجر',
+            file: '/src/assets/images/promo_store_feed_1796828141766.jpg',
+            name: 'wrestling-news-store-feed.jpg',
+          },
+          {
+            title: 'بوستر عرض اللقطات للمتجر',
+            file: '/src/assets/images/promo_store_clips_1796828141607.jpg',
+            name: 'wrestling-news-store-clips.jpg',
+          },
+          {
+            title: 'بوستر الملف الشخصي للمتجر',
+            file: '/src/assets/images/promo_store_profile_1796828142204.jpg',
+            name: 'wrestling-news-store-profile.jpg',
+          },
+          {
+            title: 'أيقونة التطبيق الرسمية (512×512 PNG)',
+            file: '/pwa-512x512.png',
+            name: 'wrestling-news-icon-512.png',
+          },
+        ],
+      },
+    ];
+
+    const sectionsHtml = sections
+      .map(
+        (section) => `
+      <section style="margin-bottom:36px;">
+        <h2 style="margin:0 0 16px 0;font-size:18px;color:#F59E0B;border-bottom:1px solid #27272A;padding-bottom:8px;">${section.heading}</h2>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;">
+          ${section.items
+            .map(
+              (item) => `
+            <div style="background:#12141A;border:1px solid #27272A;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px;">
+              <div style="font-weight:700;font-size:14px;color:#F4F4F5;">${item.title}</div>
+              <img src="${item.file}" alt="${item.title}" style="width:100%;max-height:360px;object-fit:contain;border-radius:10px;background:#0A0B0E;" />
+              <a href="${item.file}" download="${item.name}" style="display:inline-flex;align-items:center;justify-content:center;background:#E11D48;color:#fff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 16px;border-radius:10px;">تحميل الصورة</a>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </section>`
+      )
+      .join('');
+
+    res.type('html').send(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>حزمة الترويج والنشر — Wrestling News</title>
+</head>
+<body style="margin:0;background:#0A0B0E;color:#F4F4F5;font-family:system-ui,-apple-system,sans-serif;padding:24px;">
+  <div style="max-width:1100px;margin:0 auto;">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:28px;">
+      <div>
+        <h1 style="margin:0 0 6px 0;font-size:24px;">صور المراجعة والترويج — Wrestling News</h1>
+        <p style="margin:0;color:#A1A1AA;font-size:14px;">اضغط على «تحميل الصورة» أسفل أي صورة لحفظها مباشرة على جهازك.</p>
+      </div>
+      <a href="/" style="color:#F4F4F5;text-decoration:none;border:1px solid #27272A;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;">العودة للتطبيق</a>
+    </div>
+    ${sectionsHtml}
+  </div>
+</body>
+</html>`);
   });
 
   app.post('/api/upload-clip', (req: Request, res: Response, next: NextFunction) => {
