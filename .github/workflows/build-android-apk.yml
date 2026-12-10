@@ -66,9 +66,31 @@ jobs:
         id: apk_info
         run: |
           cp android-app/app/build/outputs/apk/debug/app-debug.apk WrestlingNews.apk
-          CERT_OUT="$(keytool -printcert -jarfile WrestlingNews.apk || true)"
-          SHA1="$(printf '%s\n' "$CERT_OUT" | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//')"
-          SHA256="$(printf '%s\n' "$CERT_OUT" | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//')"
+
+          SHA1=""
+          SHA256=""
+
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            KS_OUT="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android 2>/dev/null || true)"
+            SHA1="$(printf '%s\n' "$KS_OUT" | grep -m1 -E 'SHA1:|SHA-1:' | sed -E 's/.*SHA-?1:[[:space:]]*//' | tr -d '\r')"
+            SHA256="$(printf '%s\n' "$KS_OUT" | grep -m1 -E 'SHA256:|SHA-256:' | sed -E 's/.*SHA-?256:[[:space:]]*//' | tr -d '\r')"
+          fi
+
+          if [ -z "$SHA1" ]; then
+            APKSIGNER="$(command -v apksigner || find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "$APKSIGNER" ]; then
+              AS_OUT="$("$APKSIGNER" verify --print-certs WrestlingNews.apk 2>/dev/null || true)"
+              RAW1="$(printf '%s\n' "$AS_OUT" | grep -m1 'SHA-1 digest:' | sed -E 's/.*SHA-1 digest:[[:space:]]*//' | tr -d '[:space:]')"
+              RAW256="$(printf '%s\n' "$AS_OUT" | grep -m1 'SHA-256 digest:' | sed -E 's/.*SHA-256 digest:[[:space:]]*//' | tr -d '[:space:]')"
+              if [ -n "$RAW1" ]; then
+                SHA1="$(printf '%s' "$RAW1" | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
+              fi
+              if [ -n "$RAW256" ]; then
+                SHA256="$(printf '%s' "$RAW256" | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
+              fi
+            fi
+          fi
+
           echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           {

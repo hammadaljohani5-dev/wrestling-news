@@ -1,7 +1,10 @@
 package studio.ai.wrestling_new.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -9,15 +12,26 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +39,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.WrestlingApplication
 import studio.ai.wrestling_new.data.ClipType
@@ -81,32 +96,69 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<WrestlingUiState> = _uiState.asStateFlow()
 
     private var postsJob: Job? = null
+    private var signInJob: Job? = null
+    private var accountSyncJob: Job? = null
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         if (user != null) {
-            viewModelScope.launch {
-                runCatching {
-                    val (profile, admin) = repository.ensureUserAccount(user)
-                    val interactions = repository.fetchUserInteractions(user.uid)
-                    _uiState.update {
-                        it.copy(
-                            currentProfile = profile,
-                            isAdmin = admin,
-                            interactions = interactions,
-                            showAuthDialog = false
-                        )
-                    }
-                }.onFailure { err ->
-                    _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تحميل الحساب.") }
-                }
+            if (_uiState.value.currentProfile?.uid == user.uid) return@AuthStateListener
+            accountSyncJob?.cancel()
+            accountSyncJob = viewModelScope.launch {
+                syncSignedInUser(user)
             }
         } else {
+            accountSyncJob?.cancel()
             _uiState.update {
                 it.copy(
                     currentProfile = null,
                     isAdmin = false,
                     interactions = UserInteractions()
+                )
+            }
+        }
+    }
+
+    private suspend fun syncSignedInUser(user: FirebaseUser) {
+        try {
+            withTimeout(15_000L) {
+                coroutineScope {
+                    val accountDeferred = async { repository.ensureUserAccount(user) }
+                    val interactionsDeferred = async {
+                        runCatching { repository.fetchUserInteractions(user.uid) }
+                            .getOrDefault(UserInteractions())
+                    }
+                    val (profile, admin) = accountDeferred.await()
+                    val interactions = interactionsDeferred.await()
+                    _uiState.update {
+                        it.copy(
+                            currentProfile = profile,
+                            isAdmin = admin,
+                            interactions = interactions,
+                            showAuthDialog = false,
+                            authLoading = false,
+                            authError = null
+                        )
+                    }
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: TimeoutCancellationException) {
+            _uiState.update {
+                it.copy(
+                    authLoading = false,
+                    authError = "استغرق تحميل بيانات الحساب وقتاً طويلاً. تحقق من الإنترنت وأعد المحاولة.",
+                    bannerMessage = "استغرق تحميل بيانات الحساب وقتاً طويلاً."
+                )
+            }
+        } catch (err: Exception) {
+            val msg = err.localizedMessage ?: "تعذر تحميل الحساب."
+            _uiState.update {
+                it.copy(
+                    authLoading = false,
+                    authError = msg,
+                    bannerMessage = msg
                 )
             }
         }
@@ -226,14 +278,94 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun closeAuthDialog() {
-        _uiState.update { it.copy(showAuthDialog = false, authError = null) }
+        signInJob?.cancel()
+        signInJob = null
+        _uiState.update { it.copy(showAuthDialog = false, authLoading = false, authError = null) }
+    }
+
+    @Suppress("DEPRECATION")
+    fun buildGoogleSignInIntent(context: Context): Intent {
+        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestIdToken(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+            .requestEmail()
+            .build()
+        val host = context.findActivity() ?: context
+        return GoogleSignIn.getClient(host, gso).signInIntent
+    }
+
+    fun beginGoogleSignInLoading() {
+        signInJob?.cancel()
+        _uiState.update { it.copy(authLoading = true, authError = null, bannerMessage = null) }
+    }
+
+    @Suppress("DEPRECATION")
+    fun handleGoogleSignInResult(resultCode: Int, data: Intent?) {
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            if (resultCode != Activity.RESULT_OK && data == null) {
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        authError = "تم إلغاء اختيار حساب Google."
+                    )
+                }
+                return@launch
+            }
+            _uiState.update { it.copy(authLoading = true, authError = null, bannerMessage = null) }
+            try {
+                val task = GoogleSignIn.getSignedInAccountFromIntent(data)
+                val account = task.getResult(ApiException::class.java)
+                val idToken = account?.idToken
+                if (idToken.isNullOrBlank()) {
+                    _uiState.update {
+                        it.copy(authError = "تعذر الحصول على رمز دخول Google. تأكد من مطابقة SHA-1 في Firebase.")
+                    }
+                    return@launch
+                }
+                val firebaseCred = GoogleAuthProvider.getCredential(idToken, null)
+                val authResult = withTimeout(15_000L) {
+                    auth.signInWithCredential(firebaseCred).await()
+                }
+                val signedInUser = authResult.user ?: auth.currentUser
+                if (signedInUser != null) {
+                    accountSyncJob?.cancel()
+                    syncSignedInUser(signedInUser)
+                } else {
+                    _uiState.update { it.copy(authError = "تعذر إتمام المصادقة مع Firebase.") }
+                }
+            } catch (apiEx: ApiException) {
+                val msg = when (apiEx.statusCode) {
+                    CommonStatusCodes.CANCELED,
+                    GoogleSignInStatusCodes.SIGN_IN_CANCELLED -> "تم إلغاء اختيار حساب Google."
+                    CommonStatusCodes.NETWORK_ERROR -> "تعذر الاتصال بالإنترنت. تحقق من الشبكة وجرب مرة أخرى."
+                    CommonStatusCodes.DEVELOPER_ERROR ->
+                        "خطأ ربط بصمة التطبيق (SHA-1) في Firebase (كود 10). تأكد من حفظ بصمة SHA-1 في Project Settings."
+                    else ->
+                        "لم يكتمل تسجيل الدخول عبر Google (كود ${apiEx.statusCode})."
+                }
+                _uiState.update { it.copy(authError = msg) }
+            } catch (_: TimeoutCancellationException) {
+                _uiState.update {
+                    it.copy(authError = "استغرق الاتصال بـ Firebase وقتاً طويلاً. جرّب مرة أخرى.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Exception) {
+                val detail = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
+                _uiState.update { it.copy(authError = "تعذر تسجيل الدخول: $detail") }
+            } finally {
+                _uiState.update { it.copy(authLoading = false) }
+            }
+        }
     }
 
     fun signInWithGoogle(activityContext: Context) {
-        viewModelScope.launch {
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
             _uiState.update { it.copy(authLoading = true, authError = null, bannerMessage = null) }
+            val hostContext = activityContext.findActivity() ?: activityContext
             try {
-                val credentialManager = CredentialManager.create(activityContext)
+                val credentialManager = CredentialManager.create(hostContext)
                 val signInOption = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID)
                     .build()
                 val primaryRequest = GetCredentialRequest.Builder()
@@ -241,13 +373,13 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     .build()
 
                 val result = try {
-                    credentialManager.getCredential(
-                        context = activityContext,
-                        request = primaryRequest
-                    )
-                } catch (cancel: GetCredentialCancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
+                    withTimeout(25_000L) {
+                        credentialManager.getCredential(
+                            context = hostContext,
+                            request = primaryRequest
+                        )
+                    }
+                } catch (_: NoCredentialException) {
                     val fallbackOption = GetGoogleIdOption.Builder()
                         .setFilterByAuthorizedAccounts(false)
                         .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
@@ -256,10 +388,12 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     val fallbackRequest = GetCredentialRequest.Builder()
                         .addCredentialOption(fallbackOption)
                         .build()
-                    credentialManager.getCredential(
-                        context = activityContext,
-                        request = fallbackRequest
-                    )
+                    withTimeout(20_000L) {
+                        credentialManager.getCredential(
+                            context = hostContext,
+                            request = fallbackRequest
+                        )
+                    }
                 }
 
                 val cred = result.credential
@@ -268,17 +402,34 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 ) {
                     val googleTokenCred = GoogleIdTokenCredential.createFrom(cred.data)
                     val firebaseCred = GoogleAuthProvider.getCredential(googleTokenCred.idToken, null)
-                    auth.signInWithCredential(firebaseCred).await()
+                    val authResult = withTimeout(15_000L) {
+                        auth.signInWithCredential(firebaseCred).await()
+                    }
+                    val signedInUser = authResult.user ?: auth.currentUser
+                    if (signedInUser != null) {
+                        accountSyncJob?.cancel()
+                        syncSignedInUser(signedInUser)
+                    } else {
+                        _uiState.update { it.copy(authError = "تعذر إتمام المصادقة مع Firebase.") }
+                    }
                 } else {
                     _uiState.update { it.copy(authError = "تعذر الحصول على رمز دخول Google.") }
                 }
             } catch (_: GetCredentialCancellationException) {
                 _uiState.update { it.copy(authError = "تم إلغاء اختيار حساب Google.") }
+            } catch (_: TimeoutCancellationException) {
+                _uiState.update {
+                    it.copy(
+                        authError = "استغرق الاتصال بخدمات Google وقتاً طويلاً. تأكد من الإنترنت وجرّب مرة أخرى."
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
             } catch (err: Exception) {
                 val detail = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
                 _uiState.update {
                     it.copy(
-                        authError = "لم يكتمل تسجيل الدخول عبر Google. تأكد من تسجيل تطبيق الأندرويد (studio.ai.wrestling_new) وبصمة SHA-1 وإضافة ملف google-services.json في Firebase.\n\nالتفاصيل: $detail"
+                        authError = "لم يكتمل تسجيل الدخول عبر Google. تأكد من تفعيل Google في Firebase Authentication ومطابقة بصمة SHA-1.\n\nالتفاصيل: $detail"
                     )
                 }
             } finally {
@@ -600,5 +751,11 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
             digest.joinToString(":") { "%02X".format(it) }
         }.getOrDefault("")
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
     }
 }

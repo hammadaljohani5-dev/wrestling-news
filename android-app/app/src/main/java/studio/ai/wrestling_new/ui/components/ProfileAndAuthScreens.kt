@@ -526,7 +526,8 @@ fun AuthPromptDialog(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
                         contentColor = Color(0xFF18181B),
-                        disabledContainerColor = Color.White.copy(alpha = 0.7f)
+                        disabledContainerColor = Color.White.copy(alpha = 0.88f),
+                        disabledContentColor = Color(0xFF18181B)
                     ),
                     border = BorderStroke(1.dp, Color(0xFFE4E4E7)),
                     shape = RoundedCornerShape(12.dp),
@@ -549,6 +550,16 @@ fun AuthPromptDialog(
                         text = if (loading) "جاري تسجيل الدخول..." else "المتابعة عبر حساب Google",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (loading) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "جاري الاتصال بحساب Google... يمكنك الإغلاق والمحاولة مجدداً إذا تأخر.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
 

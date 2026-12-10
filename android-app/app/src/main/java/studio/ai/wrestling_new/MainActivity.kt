@@ -2,8 +2,10 @@ package studio.ai.wrestling_new
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,9 +41,11 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,6 +80,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import studio.ai.wrestling_new.data.FeedFilterTab
 import studio.ai.wrestling_new.data.NavTab
+import studio.ai.wrestling_new.data.Post
 import studio.ai.wrestling_new.data.PromotionFilter
 import studio.ai.wrestling_new.data.PublicProfile
 import studio.ai.wrestling_new.ui.WrestlingUiState
@@ -117,6 +123,11 @@ private fun WrestlingNewsNativeApp(
     viewModel: WrestlingViewModel
 ) {
     val activityContext = LocalContext.current
+    val googleSignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        viewModel.handleGoogleSignInResult(result.resultCode, result.data)
+    }
 
     val filteredPosts = remember(
         state.posts,
@@ -573,6 +584,20 @@ private fun WrestlingNewsNativeApp(
                                 }
                             }
 
+                            if (state.navTab == NavTab.EXPLORE && state.searchQuery.isBlank()) {
+                                item(key = "explore_trending_accounts") {
+                                    ExploreTrendingAndAccountsSection(
+                                        posts = state.posts,
+                                        profiles = state.profiles,
+                                        currentUid = state.currentProfile?.uid,
+                                        followingIds = state.interactions.followingIds,
+                                        onSelectHashtag = viewModel::openHashtag,
+                                        onSelectProfile = viewModel::openAuthorProfile,
+                                        onToggleFollow = viewModel::toggleFollow
+                                    )
+                                }
+                            }
+
                             if (filteredPosts.isEmpty()) {
                                 item(key = "empty_feed") {
                                     Box(
@@ -671,7 +696,14 @@ private fun WrestlingNewsNativeApp(
             authError = state.authError,
             appSha1 = state.appSha1,
             onDismiss = viewModel::closeAuthDialog,
-            onGoogleSignIn = { viewModel.signInWithGoogle(activityContext) }
+            onGoogleSignIn = {
+                viewModel.beginGoogleSignInLoading()
+                runCatching {
+                    googleSignInLauncher.launch(viewModel.buildGoogleSignInIntent(activityContext))
+                }.onFailure {
+                    viewModel.signInWithGoogle(activityContext)
+                }
+            }
         )
     }
 }
@@ -681,42 +713,48 @@ private fun FeedUnderlineTabs(
     selected: FeedFilterTab,
     onSelect: (FeedFilterTab) -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
-            .horizontalScroll(rememberScrollState())
     ) {
-        FeedFilterTab.entries.forEach { tab ->
-            val active = selected == tab
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .clickable { onSelect(tab) }
-                    .padding(horizontal = 14.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.height(44.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            FeedFilterTab.entries.forEach { tab ->
+                val active = selected == tab
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(IntrinsicSize.Max)
+                        .clickable { onSelect(tab) }
+                        .padding(horizontal = 14.dp)
                 ) {
-                    Text(
-                        text = tab.label,
-                        fontSize = 13.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Text(
+                            text = tab.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(if (active) CrimsonAccent else Color.Transparent)
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .width(44.dp)
-                        .height(2.dp)
-                        .background(if (active) CrimsonAccent else Color.Transparent)
-                )
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
 }
 
 @Composable
@@ -856,6 +894,183 @@ private fun InlineQuickComposerCard(
                     }
                 }
             }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+    }
+}
+
+@Composable
+private fun ExploreTrendingAndAccountsSection(
+    posts: List<Post>,
+    profiles: List<PublicProfile>,
+    currentUid: String?,
+    followingIds: Set<String>,
+    onSelectHashtag: (String) -> Unit,
+    onSelectProfile: (String) -> Unit,
+    onToggleFollow: (String) -> Unit
+) {
+    val trendingTags = remember(posts) {
+        val counts = linkedMapOf<String, Int>()
+        val tagRegex = Regex("#[a-zA-Z0-9_\\u0600-\\u06FF]+")
+        for (post in posts) {
+            tagRegex.findAll(post.content).forEach { m ->
+                counts[m.value] = (counts[m.value] ?: 0) + 1
+            }
+        }
+        listOf("#WWE", "#AEW", "#Raw", "#SmackDown", "#WrestleMania", "#NXT").forEach { base ->
+            if (!counts.containsKey(base)) counts[base] = 0
+        }
+        counts.entries.sortedByDescending { it.value }.take(5)
+    }
+
+    val suggestedAccounts = remember(profiles, currentUid) {
+        profiles.filter { it.uid != currentUid }.take(4)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LocalFireDepartment,
+                        contentDescription = null,
+                        tint = CrimsonBright,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "الترند في عالم المصارعة",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                trendingTags.forEachIndexed { idx, (tag, count) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectHashtag(tag) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = tag,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "$count مشاركات",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (idx < trendingTags.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    }
+                }
+            }
+        }
+
+        if (suggestedAccounts.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Text(
+                        text = "حسابات تستحق المتابعة",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    suggestedAccounts.forEach { acc ->
+                        val following = followingIds.contains(acc.uid)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onSelectProfile(acc.uid) }
+                            ) {
+                                UserAvatar(
+                                    avatarUrl = acc.avatarUrl,
+                                    displayName = acc.displayName,
+                                    sizeDp = 38
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = acc.displayName,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (acc.isVerified) {
+                                            Spacer(Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.Verified,
+                                                contentDescription = null,
+                                                tint = ChampionshipGold,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "@${acc.handle}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { onToggleFollow(acc.uid) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (following) Color.Transparent else MaterialTheme.colorScheme.onSurface,
+                                border = if (following) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
+                            ) {
+                                Text(
+                                    text = if (following) "يتابع" else "متابعة",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (following) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     }

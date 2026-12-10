@@ -7,7 +7,9 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
@@ -60,40 +62,50 @@ class WrestlingRepository {
         return snap.documents.mapNotNull { it.toObject(PublicProfile::class.java) }
     }
 
-    suspend fun ensureUserAccount(user: FirebaseUser): Pair<PublicProfile, Boolean> {
+    suspend fun ensureUserAccount(user: FirebaseUser): Pair<PublicProfile, Boolean> = coroutineScope {
         val uid = user.uid
         val isBootstrapAdmin = user.isEmailVerified &&
             user.email?.equals(WrestlingLimits.ADMIN_EMAIL, ignoreCase = true) == true
 
-        var isAdmin = isBootstrapAdmin
-        if (!isAdmin) {
-            isAdmin = try {
-                db.collection("admins").document(uid).get().await().exists()
-            } catch (_: Exception) {
-                false
+        val adminDeferred = async {
+            if (isBootstrapAdmin) {
+                true
+            } else {
+                try {
+                    db.collection("admins").document(uid).get().await().exists()
+                } catch (_: Exception) {
+                    false
+                }
             }
         }
-
         val userRef = db.collection("users").document(uid)
-        val userSnap = userRef.get().await()
-        if (!userSnap.exists()) {
-            val email = (user.email ?: "$uid@wrestling.local").take(254)
-            userRef.set(
-                mapOf(
-                    "uid" to uid,
-                    "email" to email,
-                    "role" to "member",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-        }
-
         val profileRef = db.collection("publicProfiles").document(uid)
-        val existingSnap = profileRef.get().await()
+        val userSnapDeferred = async { userRef.get().await() }
+        val profileSnapDeferred = async { profileRef.get().await() }
+
+        val isAdmin = adminDeferred.await()
+        val userSnap = userSnapDeferred.await()
+        val existingSnap = profileSnapDeferred.await()
+
+        val createUserJob = if (!userSnap.exists()) {
+            val email = (user.email ?: "$uid@wrestling.local").take(254)
+            async {
+                userRef.set(
+                    mapOf(
+                        "uid" to uid,
+                        "email" to email,
+                        "role" to "member",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        } else null
+
         val existingProfile = existingSnap.toObject(PublicProfile::class.java)
         if (existingSnap.exists() && existingProfile != null) {
-            return existingProfile to isAdmin
+            createUserJob?.await()
+            return@coroutineScope existingProfile to isAdmin
         }
 
         val baseHandle = user.email?.substringBefore('@') ?: user.displayName ?: "wrestler"
@@ -121,33 +133,44 @@ class WrestlingRepository {
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+        createUserJob?.await()
 
-        val created = profileRef.get().await().toObject(PublicProfile::class.java)
-            ?: PublicProfile(
-                uid = uid,
-                displayName = displayName,
-                handle = handle,
-                bio = "متابع لأخبار المصارعة الحرة واللقطات الحصرية",
-                avatarUrl = avatarUrl
-            )
-        return created to isAdmin
+        val created = PublicProfile(
+            uid = uid,
+            displayName = displayName,
+            handle = handle,
+            bio = "متابع لأخبار المصارعة الحرة واللقطات الحصرية",
+            avatarUrl = avatarUrl,
+            favoritePromotion = "WWE",
+            isVerified = false,
+            isPublic = true
+        )
+        created to isAdmin
     }
 
-    suspend fun fetchUserInteractions(userId: String): UserInteractions {
-        val likesSnap = db.collection("users").document(userId).collection("likedPosts")
-            .whereEqualTo("userId", userId).limit(100).get().await()
-        val repostsSnap = db.collection("users").document(userId).collection("repostedPosts")
-            .whereEqualTo("userId", userId).limit(100).get().await()
-        val bookmarksSnap = db.collection("users").document(userId).collection("bookmarks")
-            .whereEqualTo("userId", userId).limit(100).get().await()
-        val followsSnap = db.collection("follows")
-            .whereEqualTo("followerId", userId).limit(100).get().await()
+    suspend fun fetchUserInteractions(userId: String): UserInteractions = coroutineScope {
+        val likesDeferred = async {
+            db.collection("users").document(userId).collection("likedPosts")
+                .whereEqualTo("userId", userId).limit(100).get().await()
+        }
+        val repostsDeferred = async {
+            db.collection("users").document(userId).collection("repostedPosts")
+                .whereEqualTo("userId", userId).limit(100).get().await()
+        }
+        val bookmarksDeferred = async {
+            db.collection("users").document(userId).collection("bookmarks")
+                .whereEqualTo("userId", userId).limit(100).get().await()
+        }
+        val followsDeferred = async {
+            db.collection("follows")
+                .whereEqualTo("followerId", userId).limit(100).get().await()
+        }
 
-        return UserInteractions(
-            likedIds = likesSnap.documents.map { it.id }.toSet(),
-            repostedIds = repostsSnap.documents.map { it.id }.toSet(),
-            bookmarkedIds = bookmarksSnap.documents.map { it.id }.toSet(),
-            followingIds = followsSnap.documents.mapNotNull { it.getString("followingId") }.toSet()
+        UserInteractions(
+            likedIds = likesDeferred.await().documents.map { it.id }.toSet(),
+            repostedIds = repostsDeferred.await().documents.map { it.id }.toSet(),
+            bookmarkedIds = bookmarksDeferred.await().documents.map { it.id }.toSet(),
+            followingIds = followsDeferred.await().documents.mapNotNull { it.getString("followingId") }.toSet()
         )
     }
 

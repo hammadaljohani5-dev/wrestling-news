@@ -31,8 +31,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -158,7 +157,7 @@ fun ComposePostSheet(
             ) {
                 PromotionFilter.entries.filter { it != PromotionFilter.ALL }.forEach { promo ->
                     val active = selectedPromo == promo.wireValue
-                    androidx.compose.material3.Surface(
+                    Surface(
                         onClick = { selectedPromo = promo.wireValue },
                         shape = RoundedCornerShape(8.dp),
                         color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surfaceVariant,
@@ -186,7 +185,7 @@ fun ComposePostSheet(
             ) {
                 PostCategory.entries.forEach { cat ->
                     val active = selectedCategory == cat
-                    androidx.compose.material3.Surface(
+                    Surface(
                         onClick = { selectedCategory = cat },
                         shape = RoundedCornerShape(8.dp),
                         color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surfaceVariant,
@@ -344,7 +343,7 @@ fun CommentsBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "التعليقات (${post.commentsCount})",
+                    text = "الردود والنقاش (${post.commentsCount})",
                     style = MaterialTheme.typography.titleMedium
                 )
                 IconButton(onClick = onDismiss) {
@@ -354,11 +353,51 @@ fun CommentsBottomSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
 
+            Spacer(Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .padding(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    UserAvatar(
+                        avatarUrl = post.authorAvatar,
+                        displayName = post.authorName,
+                        sizeDp = 28
+                    )
+                    Text(
+                        text = post.authorName,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "@${post.authorHandle} · ${post.promotion}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CrimsonAccent
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = post.content,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                    maxLines = 4
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
             if (loading) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(160.dp),
+                        .height(140.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(color = CrimsonAccent)
