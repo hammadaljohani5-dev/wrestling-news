@@ -145,6 +145,12 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                             authError = null
                         )
                     }
+                    if (postsJob?.isActive != true || _uiState.value.posts.isEmpty()) {
+                        subscribeToPosts()
+                    } else {
+                        repository.triggerPostsRefresh()
+                    }
+                    refreshProfiles()
                 }
             }
         } catch (cancel: CancellationException) {

@@ -3,67 +3,109 @@ package studio.ai.wrestling_new.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.WrestlingApplication
+import java.net.URLEncoder
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 class WrestlingRepository {
-    private val db = WrestlingApplication.firestore()
+    private val dbPath =
+        "projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/${BuildConfig.FIRESTORE_DB_ID}/documents"
+    private val restBase = "https://firestore.googleapis.com/v1/$dbPath"
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    fun observePublicPosts(): Flow<List<Post>> = callbackFlow {
-        val query = db.collection("posts")
-            .whereEqualTo("visibility", "public")
-            .limit(60)
+    fun triggerPostsRefresh() {
+        refreshSignal.tryEmit(Unit)
+    }
 
-        val registration: ListenerRegistration = query.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                close(error)
-                return@addSnapshotListener
-            }
-            if (snapshot != null) {
-                val items = snapshot.documents
-                    .mapNotNull { it.toObject(Post::class.java) }
-                    .sortedWith(compareByDescending<Post> { it.isPinned }.thenBy { it.postId })
-                trySend(items)
+    fun observePublicPosts(): Flow<List<Post>> = flow {
+        while (currentCoroutineContext().isActive) {
+            val items = fetchPublicPostsOnce()
+            emit(items)
+            withTimeoutOrNull(12_000L) {
+                refreshSignal.first()
             }
         }
+    }
 
-        awaitClose { registration.remove() }
+    private suspend fun fetchPublicPostsOnce(): List<Post> {
+        val queryObj = JSONObject().put(
+            "structuredQuery",
+            JSONObject()
+                .put("from", JSONArray().put(JSONObject().put("collectionId", "posts")))
+                .put(
+                    "where",
+                    JSONObject().put(
+                        "fieldFilter",
+                        JSONObject()
+                            .put("field", JSONObject().put("fieldPath", "visibility"))
+                            .put("op", "EQUAL")
+                            .put("value", strVal("public"))
+                    )
+                )
+                .put("limit", 60)
+        )
+        val docs = runQuery(parentDocPath = null, queryBody = queryObj, includeAuth = false)
+        return docs.mapNotNull { docToPost(it) }
+            .sortedWith(compareByDescending<Post> { it.isPinned }.thenBy { it.postId })
     }
 
     suspend fun fetchPublicProfiles(limitCount: Long = 30): List<PublicProfile> {
-        val snap = db.collection("publicProfiles")
-            .whereEqualTo("isPublic", true)
-            .limit(limitCount)
-            .get()
-            .await()
-        return snap.documents.mapNotNull { it.toObject(PublicProfile::class.java) }
+        val queryObj = JSONObject().put(
+            "structuredQuery",
+            JSONObject()
+                .put("from", JSONArray().put(JSONObject().put("collectionId", "publicProfiles")))
+                .put(
+                    "where",
+                    JSONObject().put(
+                        "fieldFilter",
+                        JSONObject()
+                            .put("field", JSONObject().put("fieldPath", "isPublic"))
+                            .put("op", "EQUAL")
+                            .put("value", boolVal(true))
+                    )
+                )
+                .put("limit", limitCount.toInt())
+        )
+        val docs = runQuery(parentDocPath = null, queryBody = queryObj, includeAuth = false)
+        return docs.mapNotNull { docToProfile(it) }
     }
 
     suspend fun ensureUserAccount(user: FirebaseUser): Pair<PublicProfile, Boolean> = coroutineScope {
         val uid = user.uid
+        val token = user.getIdToken(false).await()?.token
+            ?: throw IllegalStateException("تعذر الحصول على رمز المصادقة من Firebase.")
+
         val isBootstrapAdmin = user.isEmailVerified &&
             user.email?.equals(WrestlingLimits.ADMIN_EMAIL, ignoreCase = true) == true
 
@@ -71,40 +113,39 @@ class WrestlingRepository {
             if (isBootstrapAdmin) {
                 true
             } else {
-                try {
-                    db.collection("admins").document(uid).get().await().exists()
-                } catch (_: Exception) {
-                    false
-                }
+                runCatching { getDoc("admins/$uid", token) != null }.getOrDefault(false)
             }
         }
-        val userRef = db.collection("users").document(uid)
-        val profileRef = db.collection("publicProfiles").document(uid)
-        val userSnapDeferred = async { userRef.get().await() }
-        val profileSnapDeferred = async { profileRef.get().await() }
+        val userDocDeferred = async { getDoc("users/$uid", token) }
+        val profileDocDeferred = async { getDoc("publicProfiles/$uid", token) }
 
         val isAdmin = adminDeferred.await()
-        val userSnap = userSnapDeferred.await()
-        val existingSnap = profileSnapDeferred.await()
+        val userDoc = userDocDeferred.await()
+        val existingProfileDoc = profileDocDeferred.await()
 
-        val createUserJob = if (!userSnap.exists()) {
+        val createUserDeferred = if (userDoc == null) {
             val email = (user.email ?: "$uid@wrestling.local").take(254)
-            async {
-                userRef.set(
-                    mapOf(
-                        "uid" to uid,
-                        "email" to email,
-                        "role" to "member",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
-        } else null
+            val fields = JSONObject()
+                .put("uid", strVal(uid))
+                .put("email", strVal(email))
+                .put("role", strVal("member"))
+            val write = JSONObject()
+                .put("update", JSONObject().put("name", "$dbPath/users/$uid").put("fields", fields))
+                .put(
+                    "updateTransforms",
+                    JSONArray()
+                        .put(serverTimeTransform("createdAt"))
+                        .put(serverTimeTransform("updatedAt"))
+                )
+                .put("currentDocument", JSONObject().put("exists", false))
+            async { commitWrites(listOf(write), token) }
+        } else {
+            null
+        }
 
-        val existingProfile = existingSnap.toObject(PublicProfile::class.java)
-        if (existingSnap.exists() && existingProfile != null) {
-            createUserJob?.await()
+        val existingProfile = existingProfileDoc?.let { docToProfile(it) }
+        if (existingProfile != null) {
+            createUserDeferred?.await()
             return@coroutineScope existingProfile to isAdmin
         }
 
@@ -116,24 +157,31 @@ class WrestlingRepository {
             .take(WrestlingLimits.MAX_DISPLAY_NAME)
         val avatarUrl = (user.photoUrl?.toString() ?: "").take(WrestlingLimits.MAX_CLIP_URL)
 
-        profileRef.set(
-            mapOf(
-                "uid" to uid,
-                "displayName" to displayName,
-                "handle" to handle,
-                "bio" to "متابع لأخبار المصارعة الحرة واللقطات الحصرية",
-                "avatarUrl" to avatarUrl,
-                "favoritePromotion" to "WWE",
-                "isVerified" to false,
-                "isPublic" to true,
-                "followersCount" to 0L,
-                "followingCount" to 0L,
-                "postsCount" to 0L,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
+        val profileFields = JSONObject()
+            .put("uid", strVal(uid))
+            .put("displayName", strVal(displayName))
+            .put("handle", strVal(handle))
+            .put("bio", strVal("متابع لأخبار المصارعة الحرة واللقطات الحصرية"))
+            .put("avatarUrl", strVal(avatarUrl))
+            .put("favoritePromotion", strVal("WWE"))
+            .put("isVerified", boolVal(false))
+            .put("isPublic", boolVal(true))
+            .put("followersCount", intVal(0L))
+            .put("followingCount", intVal(0L))
+            .put("postsCount", intVal(0L))
+
+        val profileWrite = JSONObject()
+            .put("update", JSONObject().put("name", "$dbPath/publicProfiles/$uid").put("fields", profileFields))
+            .put(
+                "updateTransforms",
+                JSONArray()
+                    .put(serverTimeTransform("createdAt"))
+                    .put(serverTimeTransform("updatedAt"))
             )
-        ).await()
-        createUserJob?.await()
+            .put("currentDocument", JSONObject().put("exists", false))
+
+        commitWrites(listOf(profileWrite), token)
+        createUserDeferred?.await()
 
         val created = PublicProfile(
             uid = uid,
@@ -150,27 +198,37 @@ class WrestlingRepository {
 
     suspend fun fetchUserInteractions(userId: String): UserInteractions = coroutineScope {
         val likesDeferred = async {
-            db.collection("users").document(userId).collection("likedPosts")
-                .whereEqualTo("userId", userId).limit(100).get().await()
+            val q = singleEqualQuery("likedPosts", "userId", userId, 100)
+            runQuery(parentDocPath = "users/$userId", queryBody = q, includeAuth = true)
+                .mapNotNull { docId(it) }
+                .toSet()
         }
         val repostsDeferred = async {
-            db.collection("users").document(userId).collection("repostedPosts")
-                .whereEqualTo("userId", userId).limit(100).get().await()
+            val q = singleEqualQuery("repostedPosts", "userId", userId, 100)
+            runQuery(parentDocPath = "users/$userId", queryBody = q, includeAuth = true)
+                .mapNotNull { docId(it) }
+                .toSet()
         }
         val bookmarksDeferred = async {
-            db.collection("users").document(userId).collection("bookmarks")
-                .whereEqualTo("userId", userId).limit(100).get().await()
+            val q = singleEqualQuery("bookmarks", "userId", userId, 100)
+            runQuery(parentDocPath = "users/$userId", queryBody = q, includeAuth = true)
+                .mapNotNull { docId(it) }
+                .toSet()
         }
         val followsDeferred = async {
-            db.collection("follows")
-                .whereEqualTo("followerId", userId).limit(100).get().await()
+            val q = singleEqualQuery("follows", "followerId", userId, 100)
+            runQuery(parentDocPath = null, queryBody = q, includeAuth = true)
+                .mapNotNull { doc ->
+                    doc.optJSONObject("fields")?.let { readStr(it, "followingId") }.takeIf { !it.isNullOrBlank() }
+                }
+                .toSet()
         }
 
         UserInteractions(
-            likedIds = likesDeferred.await().documents.map { it.id }.toSet(),
-            repostedIds = repostsDeferred.await().documents.map { it.id }.toSet(),
-            bookmarkedIds = bookmarksDeferred.await().documents.map { it.id }.toSet(),
-            followingIds = followsDeferred.await().documents.mapNotNull { it.getString("followingId") }.toSet()
+            likedIds = likesDeferred.await(),
+            repostedIds = repostsDeferred.await(),
+            bookmarkedIds = bookmarksDeferred.await(),
+            followingIds = followsDeferred.await()
         )
     }
 
@@ -184,192 +242,188 @@ class WrestlingRepository {
     ): String {
         val trimmed = content.trim().take(WrestlingLimits.MAX_POST_CONTENT)
         require(trimmed.isNotEmpty()) { "لا يمكن نشر مشاركة فارغة." }
+        val token = requireAuthToken()
 
         val postId = generateReverseId()
-        val batch = db.batch()
-        batch.set(
-            db.collection("posts").document(postId),
-            mapOf(
-                "postId" to postId,
-                "authorId" to profile.uid,
-                "authorName" to profile.displayName.take(WrestlingLimits.MAX_DISPLAY_NAME),
-                "authorHandle" to sanitizeHandle(profile.handle, profile.uid),
-                "authorAvatar" to profile.avatarUrl.take(WrestlingLimits.MAX_CLIP_URL),
-                "authorVerified" to profile.isVerified,
-                "content" to trimmed,
-                "promotion" to promotion,
-                "category" to category.wireValue,
-                "clipUrl" to clipUrl.trim().take(WrestlingLimits.MAX_CLIP_URL),
-                "clipType" to clipType.wireValue,
-                "mediaPosterUrl" to "",
-                "visibility" to "public",
-                "likesCount" to 0L,
-                "repostsCount" to 0L,
-                "commentsCount" to 0L,
-                "isPinned" to false,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
+        val fields = JSONObject()
+            .put("postId", strVal(postId))
+            .put("authorId", strVal(profile.uid))
+            .put("authorName", strVal(profile.displayName.take(WrestlingLimits.MAX_DISPLAY_NAME)))
+            .put("authorHandle", strVal(sanitizeHandle(profile.handle, profile.uid)))
+            .put("authorAvatar", strVal(profile.avatarUrl.take(WrestlingLimits.MAX_CLIP_URL)))
+            .put("authorVerified", boolVal(profile.isVerified))
+            .put("content", strVal(trimmed))
+            .put("promotion", strVal(promotion))
+            .put("category", strVal(category.wireValue))
+            .put("clipUrl", strVal(clipUrl.trim().take(WrestlingLimits.MAX_CLIP_URL)))
+            .put("clipType", strVal(clipType.wireValue))
+            .put("mediaPosterUrl", strVal(""))
+            .put("visibility", strVal("public"))
+            .put("likesCount", intVal(0L))
+            .put("repostsCount", intVal(0L))
+            .put("commentsCount", intVal(0L))
+            .put("isPinned", boolVal(false))
+
+        val postWrite = JSONObject()
+            .put("update", JSONObject().put("name", "$dbPath/posts/$postId").put("fields", fields))
+            .put(
+                "updateTransforms",
+                JSONArray()
+                    .put(serverTimeTransform("createdAt"))
+                    .put(serverTimeTransform("updatedAt"))
             )
+            .put("currentDocument", JSONObject().put("exists", false))
+
+        val profileIncWrite = incrementTransformWrite(
+            docRelativePath = "publicProfiles/${profile.uid}",
+            fieldName = "postsCount",
+            delta = 1L
         )
-        batch.update(
-            db.collection("publicProfiles").document(profile.uid),
-            mapOf(
-                "postsCount" to FieldValue.increment(1),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        )
-        batch.commit().await()
+
+        commitWrites(listOf(postWrite, profileIncWrite), token)
+        triggerPostsRefresh()
         return postId
     }
 
     suspend fun deletePost(post: Post, currentUid: String) {
-        val batch = db.batch()
-        batch.delete(db.collection("posts").document(post.postId))
+        val token = requireAuthToken()
+        val writes = mutableListOf(
+            JSONObject().put("delete", "$dbPath/posts/${post.postId}")
+        )
         if (post.authorId == currentUid) {
-            batch.update(
-                db.collection("publicProfiles").document(currentUid),
-                mapOf(
-                    "postsCount" to FieldValue.increment(-1),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            writes.add(
+                incrementTransformWrite(
+                    docRelativePath = "publicProfiles/$currentUid",
+                    fieldName = "postsCount",
+                    delta = -1L
                 )
             )
         }
-        batch.commit().await()
+        commitWrites(writes, token)
+        triggerPostsRefresh()
     }
 
     suspend fun togglePinPost(post: Post) {
-        db.collection("posts").document(post.postId)
-            .update(
-                mapOf(
-                    "isPinned" to !post.isPinned,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+        val token = requireAuthToken()
+        val write = JSONObject()
+            .put(
+                "update",
+                JSONObject()
+                    .put("name", "$dbPath/posts/${post.postId}")
+                    .put("fields", JSONObject().put("isPinned", boolVal(!post.isPinned)))
+            )
+            .put("updateMask", JSONObject().put("fieldPaths", JSONArray().put("isPinned")))
+            .put("updateTransforms", JSONArray().put(serverTimeTransform("updatedAt")))
+            .put("currentDocument", JSONObject().put("exists", true))
+        commitWrites(listOf(write), token)
+        triggerPostsRefresh()
     }
 
     suspend fun toggleLike(postId: String, userId: String, currentlyLiked: Boolean) {
-        val batch = db.batch()
-        val likeRef = db.collection("users").document(userId).collection("likedPosts").document(postId)
-        val postRef = db.collection("posts").document(postId)
-        if (currentlyLiked) {
-            batch.delete(likeRef)
-            batch.update(
-                postRef,
-                mapOf(
-                    "likesCount" to FieldValue.increment(-1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+        val token = requireAuthToken()
+        val likeDoc = "users/$userId/likedPosts/$postId"
+        val writes = if (currentlyLiked) {
+            listOf(
+                JSONObject().put("delete", "$dbPath/$likeDoc"),
+                incrementTransformWrite("posts/$postId", "likesCount", -1L)
             )
         } else {
-            batch.set(
-                likeRef,
-                mapOf(
-                    "userId" to userId,
-                    "postId" to postId,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                postRef,
-                mapOf(
-                    "likesCount" to FieldValue.increment(1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val fields = JSONObject()
+                .put("userId", strVal(userId))
+                .put("postId", strVal(postId))
+            listOf(
+                JSONObject()
+                    .put("update", JSONObject().put("name", "$dbPath/$likeDoc").put("fields", fields))
+                    .put("updateTransforms", JSONArray().put(serverTimeTransform("createdAt")))
+                    .put("currentDocument", JSONObject().put("exists", false)),
+                incrementTransformWrite("posts/$postId", "likesCount", 1L)
             )
         }
-        batch.commit().await()
+        commitWrites(writes, token)
+        triggerPostsRefresh()
     }
 
     suspend fun toggleRepost(postId: String, userId: String, currentlyReposted: Boolean) {
-        val batch = db.batch()
-        val repostRef = db.collection("users").document(userId).collection("repostedPosts").document(postId)
-        val postRef = db.collection("posts").document(postId)
-        if (currentlyReposted) {
-            batch.delete(repostRef)
-            batch.update(
-                postRef,
-                mapOf(
-                    "repostsCount" to FieldValue.increment(-1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+        val token = requireAuthToken()
+        val repostDoc = "users/$userId/repostedPosts/$postId"
+        val writes = if (currentlyReposted) {
+            listOf(
+                JSONObject().put("delete", "$dbPath/$repostDoc"),
+                incrementTransformWrite("posts/$postId", "repostsCount", -1L)
             )
         } else {
-            batch.set(
-                repostRef,
-                mapOf(
-                    "userId" to userId,
-                    "postId" to postId,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                postRef,
-                mapOf(
-                    "repostsCount" to FieldValue.increment(1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val fields = JSONObject()
+                .put("userId", strVal(userId))
+                .put("postId", strVal(postId))
+            listOf(
+                JSONObject()
+                    .put("update", JSONObject().put("name", "$dbPath/$repostDoc").put("fields", fields))
+                    .put("updateTransforms", JSONArray().put(serverTimeTransform("createdAt")))
+                    .put("currentDocument", JSONObject().put("exists", false)),
+                incrementTransformWrite("posts/$postId", "repostsCount", 1L)
             )
         }
-        batch.commit().await()
+        commitWrites(writes, token)
+        triggerPostsRefresh()
     }
 
     suspend fun toggleBookmark(postId: String, userId: String, currentlyBookmarked: Boolean) {
-        val ref = db.collection("users").document(userId).collection("bookmarks").document(postId)
-        if (currentlyBookmarked) {
-            ref.delete().await()
+        val token = requireAuthToken()
+        val bookmarkDoc = "users/$userId/bookmarks/$postId"
+        val write = if (currentlyBookmarked) {
+            JSONObject().put("delete", "$dbPath/$bookmarkDoc")
         } else {
-            ref.set(
-                mapOf(
-                    "userId" to userId,
-                    "postId" to postId,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val fields = JSONObject()
+                .put("userId", strVal(userId))
+                .put("postId", strVal(postId))
+            JSONObject()
+                .put("update", JSONObject().put("name", "$dbPath/$bookmarkDoc").put("fields", fields))
+                .put("updateTransforms", JSONArray().put(serverTimeTransform("createdAt")))
+                .put("currentDocument", JSONObject().put("exists", false))
         }
+        commitWrites(listOf(write), token)
     }
 
     suspend fun fetchComments(postId: String): List<Comment> {
-        val snap = db.collection("posts").document(postId).collection("comments")
-            .whereEqualTo("postId", postId)
-            .limit(50)
-            .get()
-            .await()
-        return snap.documents
-            .mapNotNull { it.toObject(Comment::class.java) }
+        val q = singleEqualQuery("comments", "postId", postId, 50)
+        val docs = runQuery(parentDocPath = "posts/$postId", queryBody = q, includeAuth = false)
+        return docs.mapNotNull { docToComment(it) }
             .sortedByDescending { it.commentId }
     }
 
     suspend fun addComment(postId: String, profile: PublicProfile, content: String): Comment {
         val trimmed = content.trim().take(WrestlingLimits.MAX_COMMENT_CONTENT)
         require(trimmed.isNotEmpty()) { "لا يمكن إرسال تعليق فارغ." }
-        val commentId = generateReverseId()
-        val batch = db.batch()
+        val token = requireAuthToken()
 
+        val commentId = generateReverseId()
         val handle = sanitizeHandle(profile.handle, profile.uid)
         val displayName = profile.displayName.take(WrestlingLimits.MAX_DISPLAY_NAME)
         val avatar = profile.avatarUrl.take(WrestlingLimits.MAX_CLIP_URL)
 
-        batch.set(
-            db.collection("posts").document(postId).collection("comments").document(commentId),
-            mapOf(
-                "commentId" to commentId,
-                "postId" to postId,
-                "authorId" to profile.uid,
-                "authorName" to displayName,
-                "authorHandle" to handle,
-                "authorAvatar" to avatar,
-                "content" to trimmed,
-                "createdAt" to FieldValue.serverTimestamp()
+        val fields = JSONObject()
+            .put("commentId", strVal(commentId))
+            .put("postId", strVal(postId))
+            .put("authorId", strVal(profile.uid))
+            .put("authorName", strVal(displayName))
+            .put("authorHandle", strVal(handle))
+            .put("authorAvatar", strVal(avatar))
+            .put("content", strVal(trimmed))
+
+        val commentWrite = JSONObject()
+            .put(
+                "update",
+                JSONObject()
+                    .put("name", "$dbPath/posts/$postId/comments/$commentId")
+                    .put("fields", fields)
             )
-        )
-        batch.update(
-            db.collection("posts").document(postId),
-            mapOf(
-                "commentsCount" to FieldValue.increment(1),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        )
-        batch.commit().await()
+            .put("updateTransforms", JSONArray().put(serverTimeTransform("createdAt")))
+            .put("currentDocument", JSONObject().put("exists", false))
+
+        val postIncWrite = incrementTransformWrite("posts/$postId", "commentsCount", 1L)
+        commitWrites(listOf(commentWrite, postIncWrite), token)
+        triggerPostsRefresh()
+
         return Comment(
             commentId = commentId,
             postId = postId,
@@ -382,64 +436,40 @@ class WrestlingRepository {
     }
 
     suspend fun deleteComment(postId: String, commentId: String) {
-        val batch = db.batch()
-        batch.delete(db.collection("posts").document(postId).collection("comments").document(commentId))
-        batch.update(
-            db.collection("posts").document(postId),
-            mapOf(
-                "commentsCount" to FieldValue.increment(-1),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+        val token = requireAuthToken()
+        val writes = listOf(
+            JSONObject().put("delete", "$dbPath/posts/$postId/comments/$commentId"),
+            incrementTransformWrite("posts/$postId", "commentsCount", -1L)
         )
-        batch.commit().await()
+        commitWrites(writes, token)
+        triggerPostsRefresh()
     }
 
     suspend fun toggleFollow(followerId: String, targetUid: String, currentlyFollowing: Boolean) {
         if (followerId == targetUid) return
+        val token = requireAuthToken()
         val followId = "${followerId}_${targetUid}"
-        val batch = db.batch()
-        if (currentlyFollowing) {
-            batch.delete(db.collection("follows").document(followId))
-            batch.update(
-                db.collection("publicProfiles").document(targetUid),
-                mapOf(
-                    "followersCount" to FieldValue.increment(-1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                db.collection("publicProfiles").document(followerId),
-                mapOf(
-                    "followingCount" to FieldValue.increment(-1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+        val writes = if (currentlyFollowing) {
+            listOf(
+                JSONObject().put("delete", "$dbPath/follows/$followId"),
+                incrementTransformWrite("publicProfiles/$targetUid", "followersCount", -1L),
+                incrementTransformWrite("publicProfiles/$followerId", "followingCount", -1L)
             )
         } else {
-            batch.set(
-                db.collection("follows").document(followId),
-                mapOf(
-                    "followId" to followId,
-                    "followerId" to followerId,
-                    "followingId" to targetUid,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                db.collection("publicProfiles").document(targetUid),
-                mapOf(
-                    "followersCount" to FieldValue.increment(1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                db.collection("publicProfiles").document(followerId),
-                mapOf(
-                    "followingCount" to FieldValue.increment(1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val fields = JSONObject()
+                .put("followId", strVal(followId))
+                .put("followerId", strVal(followerId))
+                .put("followingId", strVal(targetUid))
+            listOf(
+                JSONObject()
+                    .put("update", JSONObject().put("name", "$dbPath/follows/$followId").put("fields", fields))
+                    .put("updateTransforms", JSONArray().put(serverTimeTransform("createdAt")))
+                    .put("currentDocument", JSONObject().put("exists", false)),
+                incrementTransformWrite("publicProfiles/$targetUid", "followersCount", 1L),
+                incrementTransformWrite("publicProfiles/$followerId", "followingCount", 1L)
             )
         }
-        batch.commit().await()
+        commitWrites(writes, token)
     }
 
     suspend fun updateProfile(
@@ -450,24 +480,38 @@ class WrestlingRepository {
         favoritePromotion: String,
         avatarUrl: String
     ): PublicProfile {
+        val token = requireAuthToken()
         val cleanName = displayName.trim().take(WrestlingLimits.MAX_DISPLAY_NAME).ifEmpty { "مشجع مصارعة" }
         val cleanHandle = sanitizeHandle(handle, uid)
         val cleanBio = bio.trim().take(WrestlingLimits.MAX_BIO)
         val cleanAvatar = avatarUrl.trim().take(WrestlingLimits.MAX_CLIP_URL)
 
-        db.collection("publicProfiles").document(uid).update(
-            mapOf(
-                "displayName" to cleanName,
-                "handle" to cleanHandle,
-                "bio" to cleanBio,
-                "favoritePromotion" to favoritePromotion,
-                "avatarUrl" to cleanAvatar,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+        val fields = JSONObject()
+            .put("displayName", strVal(cleanName))
+            .put("handle", strVal(cleanHandle))
+            .put("bio", strVal(cleanBio))
+            .put("favoritePromotion", strVal(favoritePromotion))
+            .put("avatarUrl", strVal(cleanAvatar))
 
-        return db.collection("publicProfiles").document(uid).get().await()
-            .toObject(PublicProfile::class.java)
+        val write = JSONObject()
+            .put("update", JSONObject().put("name", "$dbPath/publicProfiles/$uid").put("fields", fields))
+            .put(
+                "updateMask",
+                JSONObject().put(
+                    "fieldPaths",
+                    JSONArray()
+                        .put("displayName")
+                        .put("handle")
+                        .put("bio")
+                        .put("favoritePromotion")
+                        .put("avatarUrl")
+                )
+            )
+            .put("updateTransforms", JSONArray().put(serverTimeTransform("updatedAt")))
+            .put("currentDocument", JSONObject().put("exists", true))
+
+        commitWrites(listOf(write), token)
+        return getDoc("publicProfiles/$uid", token)?.let { docToProfile(it) }
             ?: PublicProfile(
                 uid = uid,
                 displayName = cleanName,
@@ -550,5 +594,242 @@ class WrestlingRepository {
                 clipType = ClipType.IMAGE
             )
         }
+    }
+
+    private suspend fun requireAuthToken(): String {
+        val user = WrestlingApplication.auth().currentUser
+            ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً.")
+        return user.getIdToken(false).await()?.token
+            ?: throw IllegalStateException("انتهت صلاحية الجلسة، أعد تسجيل الدخول.")
+    }
+
+    private suspend fun optionalAuthToken(): String? {
+        val user = WrestlingApplication.auth().currentUser ?: return null
+        return runCatching { user.getIdToken(false).await()?.token }.getOrNull()
+    }
+
+    private suspend fun getDoc(relativePath: String, token: String?): JSONObject? = withContext(Dispatchers.IO) {
+        val apiKey = URLEncoder.encode(BuildConfig.FIREBASE_API_KEY, "UTF-8")
+        val reqBuilder = Request.Builder()
+            .url("$restBase/$relativePath?key=$apiKey")
+            .get()
+        if (!token.isNullOrBlank()) {
+            reqBuilder.header("Authorization", "Bearer $token")
+        }
+        httpClient.newCall(reqBuilder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (response.code == 404) return@withContext null
+            if (!response.isSuccessful) {
+                throw IllegalStateException(parseFirestoreError(raw, response.code))
+            }
+            JSONObject(raw)
+        }
+    }
+
+    private suspend fun runQuery(
+        parentDocPath: String?,
+        queryBody: JSONObject,
+        includeAuth: Boolean
+    ): List<JSONObject> {
+        val token = if (includeAuth) optionalAuthToken() else null
+        return withContext(Dispatchers.IO) {
+            val apiKey = URLEncoder.encode(BuildConfig.FIREBASE_API_KEY, "UTF-8")
+            val base = if (parentDocPath.isNullOrBlank()) restBase else "$restBase/$parentDocPath"
+            val reqBuilder = Request.Builder()
+                .url("$base:runQuery?key=$apiKey")
+                .post(queryBody.toString().toRequestBody(jsonMediaType))
+            if (!token.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+            httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(parseFirestoreError(raw, response.code))
+                }
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) return@withContext emptyList()
+                val arr = JSONArray(trimmed)
+                val out = ArrayList<JSONObject>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val doc = item.optJSONObject("document") ?: continue
+                    out.add(doc)
+                }
+                out
+            }
+        }
+    }
+
+    private suspend fun commitWrites(writes: List<JSONObject>, token: String) = withContext(Dispatchers.IO) {
+        val apiKey = URLEncoder.encode(BuildConfig.FIREBASE_API_KEY, "UTF-8")
+        val body = JSONObject().put("writes", JSONArray().apply {
+            writes.forEach { put(it) }
+        })
+        val req = Request.Builder()
+            .url("$restBase:commit?key=$apiKey")
+            .header("Authorization", "Bearer $token")
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+        httpClient.newCall(req).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException(parseFirestoreError(raw, response.code))
+            }
+        }
+    }
+
+    private fun parseFirestoreError(raw: String, code: Int): String {
+        val json = runCatching { JSONObject(raw) }.getOrNull()
+        val msg = json?.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+        return msg ?: "خطأ في الاتصال بقاعدة البيانات ($code)."
+    }
+
+    private fun singleEqualQuery(
+        collectionId: String,
+        fieldPath: String,
+        value: String,
+        limit: Int
+    ): JSONObject = JSONObject().put(
+        "structuredQuery",
+        JSONObject()
+            .put("from", JSONArray().put(JSONObject().put("collectionId", collectionId)))
+            .put(
+                "where",
+                JSONObject().put(
+                    "fieldFilter",
+                    JSONObject()
+                        .put("field", JSONObject().put("fieldPath", fieldPath))
+                        .put("op", "EQUAL")
+                        .put("value", strVal(value))
+                )
+            )
+            .put("limit", limit)
+    )
+
+    private fun incrementTransformWrite(
+        docRelativePath: String,
+        fieldName: String,
+        delta: Long
+    ): JSONObject = JSONObject().put(
+        "transform",
+        JSONObject()
+            .put("document", "$dbPath/$docRelativePath")
+            .put(
+                "fieldTransforms",
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("fieldPath", fieldName)
+                            .put("increment", intVal(delta))
+                    )
+                    .put(serverTimeTransform("updatedAt"))
+            )
+    )
+
+    private fun serverTimeTransform(fieldPath: String): JSONObject =
+        JSONObject()
+            .put("fieldPath", fieldPath)
+            .put("setToServerValue", "REQUEST_TIME")
+
+    private fun strVal(v: String): JSONObject = JSONObject().put("stringValue", v)
+    private fun boolVal(v: Boolean): JSONObject = JSONObject().put("booleanValue", v)
+    private fun intVal(v: Long): JSONObject = JSONObject().put("integerValue", v.toString())
+
+    private fun docId(doc: JSONObject): String? {
+        val name = doc.optString("name", "")
+        if (name.isBlank()) return null
+        return name.substringAfterLast('/')
+    }
+
+    private fun readStr(fields: JSONObject, key: String, fallback: String = ""): String {
+        val obj = fields.optJSONObject(key) ?: return fallback
+        return if (obj.has("stringValue")) obj.optString("stringValue", fallback) else fallback
+    }
+
+    private fun readBool(fields: JSONObject, key: String, fallback: Boolean = false): Boolean {
+        val obj = fields.optJSONObject(key) ?: return fallback
+        return if (obj.has("booleanValue")) obj.optBoolean("booleanValue", fallback) else fallback
+    }
+
+    private fun readLong(fields: JSONObject, key: String, fallback: Long = 0L): Long {
+        val obj = fields.optJSONObject(key) ?: return fallback
+        return when {
+            obj.has("integerValue") -> obj.optString("integerValue", "0").toLongOrNull() ?: fallback
+            obj.has("doubleValue") -> obj.optDouble("doubleValue", fallback.toDouble()).toLong()
+            else -> fallback
+        }
+    }
+
+    private fun readTimestamp(fields: JSONObject, key: String): Timestamp? {
+        val obj = fields.optJSONObject(key) ?: return null
+        val raw = obj.optString("timestampValue", "").takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            val instant = Instant.parse(raw)
+            Timestamp(instant.epochSecond, instant.nano)
+        }.getOrNull()
+    }
+
+    private fun docToPost(doc: JSONObject): Post? {
+        val fields = doc.optJSONObject("fields") ?: return null
+        val id = readStr(fields, "postId").ifBlank { docId(doc).orEmpty() }
+        if (id.isBlank()) return null
+        return Post(
+            postId = id,
+            authorId = readStr(fields, "authorId"),
+            authorName = readStr(fields, "authorName"),
+            authorHandle = readStr(fields, "authorHandle"),
+            authorAvatar = readStr(fields, "authorAvatar"),
+            authorVerified = readBool(fields, "authorVerified"),
+            content = readStr(fields, "content"),
+            promotion = readStr(fields, "promotion", "WWE"),
+            category = readStr(fields, "category", "breaking"),
+            clipUrl = readStr(fields, "clipUrl"),
+            clipType = readStr(fields, "clipType", "none"),
+            mediaPosterUrl = readStr(fields, "mediaPosterUrl"),
+            visibility = readStr(fields, "visibility", "public"),
+            likesCount = readLong(fields, "likesCount"),
+            repostsCount = readLong(fields, "repostsCount"),
+            commentsCount = readLong(fields, "commentsCount"),
+            isPinned = readBool(fields, "isPinned"),
+            createdAt = readTimestamp(fields, "createdAt"),
+            updatedAt = readTimestamp(fields, "updatedAt")
+        )
+    }
+
+    private fun docToProfile(doc: JSONObject): PublicProfile? {
+        val fields = doc.optJSONObject("fields") ?: return null
+        val uid = readStr(fields, "uid").ifBlank { docId(doc).orEmpty() }
+        if (uid.isBlank()) return null
+        return PublicProfile(
+            uid = uid,
+            displayName = readStr(fields, "displayName"),
+            handle = readStr(fields, "handle"),
+            bio = readStr(fields, "bio"),
+            avatarUrl = readStr(fields, "avatarUrl"),
+            favoritePromotion = readStr(fields, "favoritePromotion", "WWE"),
+            isVerified = readBool(fields, "isVerified"),
+            isPublic = readBool(fields, "isPublic", true),
+            followersCount = readLong(fields, "followersCount"),
+            followingCount = readLong(fields, "followingCount"),
+            postsCount = readLong(fields, "postsCount"),
+            createdAt = readTimestamp(fields, "createdAt"),
+            updatedAt = readTimestamp(fields, "updatedAt")
+        )
+    }
+
+    private fun docToComment(doc: JSONObject): Comment? {
+        val fields = doc.optJSONObject("fields") ?: return null
+        val commentId = readStr(fields, "commentId").ifBlank { docId(doc).orEmpty() }
+        if (commentId.isBlank()) return null
+        return Comment(
+            commentId = commentId,
+            postId = readStr(fields, "postId"),
+            authorId = readStr(fields, "authorId"),
+            authorName = readStr(fields, "authorName"),
+            authorHandle = readStr(fields, "authorHandle"),
+            authorAvatar = readStr(fields, "authorAvatar"),
+            content = readStr(fields, "content"),
+            createdAt = readTimestamp(fields, "createdAt")
+        )
     }
 }

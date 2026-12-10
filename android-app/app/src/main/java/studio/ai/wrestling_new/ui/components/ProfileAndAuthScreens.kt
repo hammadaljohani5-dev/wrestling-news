@@ -570,6 +570,7 @@ fun AuthPromptDialog(
 
                 OutlinedButton(
                     onClick = onBrowserGoogleSignIn,
+                    enabled = !loading,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
