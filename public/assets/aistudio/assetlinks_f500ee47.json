@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "studio.ai.wrestling_new.twa",
+        "sha256_cert_fingerprints": ["C3:56:0C:CD:0F:4B:01:DF:31:CC:19:BB:80:F0:D2:81:26:72:F6:9C:FE:F8:CF:D0:61:3F:C7:8A:98:0B:F0:BE"]
+      }
+    }]

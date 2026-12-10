@@ -1,0 +1,555 @@
+package studio.ai.wrestling_new.ui
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import studio.ai.wrestling_new.BuildConfig
+import studio.ai.wrestling_new.WrestlingApplication
+import studio.ai.wrestling_new.data.ClipType
+import studio.ai.wrestling_new.data.Comment
+import studio.ai.wrestling_new.data.FeedFilterTab
+import studio.ai.wrestling_new.data.NavTab
+import studio.ai.wrestling_new.data.Post
+import studio.ai.wrestling_new.data.PostCategory
+import studio.ai.wrestling_new.data.PromotionFilter
+import studio.ai.wrestling_new.data.PublicProfile
+import studio.ai.wrestling_new.data.UserInteractions
+import studio.ai.wrestling_new.data.WrestlingRepository
+import studio.ai.wrestling_new.data.parseVideoLink
+
+data class WrestlingUiState(
+    val isDarkTheme: Boolean = true,
+    val authLoading: Boolean = false,
+    val showAuthDialog: Boolean = false,
+    val currentProfile: PublicProfile? = null,
+    val isAdmin: Boolean = false,
+    val posts: List<Post> = emptyList(),
+    val postsLoading: Boolean = true,
+    val profiles: List<PublicProfile> = emptyList(),
+    val interactions: UserInteractions = UserInteractions(),
+    val navTab: NavTab = NavTab.HOME,
+    val feedTab: FeedFilterTab = FeedFilterTab.LATEST,
+    val selectedPromotion: PromotionFilter = PromotionFilter.ALL,
+    val searchQuery: String = "",
+    val viewedProfileId: String? = null,
+    val activeCommentPost: Post? = null,
+    val comments: List<Comment> = emptyList(),
+    val commentsLoading: Boolean = false,
+    val showComposeSheet: Boolean = false,
+    val composeClipMode: Boolean = false,
+    val uploadingMedia: Boolean = false,
+    val publishingPost: Boolean = false,
+    val seedingStarter: Boolean = false,
+    val bannerMessage: String? = null
+)
+
+class WrestlingViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences("wn_prefs", Context.MODE_PRIVATE)
+    private val auth: FirebaseAuth = WrestlingApplication.auth()
+    private val repository = WrestlingRepository()
+
+    private val _uiState = MutableStateFlow(
+        WrestlingUiState(isDarkTheme = prefs.getBoolean("dark_theme", true))
+    )
+    val uiState: StateFlow<WrestlingUiState> = _uiState.asStateFlow()
+
+    private var postsJob: Job? = null
+
+    private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        val user = firebaseAuth.currentUser
+        if (user != null) {
+            viewModelScope.launch {
+                runCatching {
+                    val (profile, admin) = repository.ensureUserAccount(user)
+                    val interactions = repository.fetchUserInteractions(user.uid)
+                    _uiState.update {
+                        it.copy(
+                            currentProfile = profile,
+                            isAdmin = admin,
+                            interactions = interactions,
+                            showAuthDialog = false
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تحميل الحساب.") }
+                }
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    currentProfile = null,
+                    isAdmin = false,
+                    interactions = UserInteractions()
+                )
+            }
+        }
+    }
+
+    init {
+        auth.addAuthStateListener(authListener)
+        subscribeToPosts()
+        refreshProfiles()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        auth.removeAuthStateListener(authListener)
+        postsJob?.cancel()
+    }
+
+    private fun subscribeToPosts() {
+        postsJob?.cancel()
+        postsJob = viewModelScope.launch {
+            repository.observePublicPosts()
+                .catch { err ->
+                    _uiState.update {
+                        it.copy(
+                            postsLoading = false,
+                            bannerMessage = err.message ?: "تعذر تحميل أخبار المصارعة."
+                        )
+                    }
+                }
+                .collect { items ->
+                    _uiState.update { state ->
+                        val updatedCommentPost = state.activeCommentPost?.let { active ->
+                            items.firstOrNull { it.postId == active.postId } ?: active
+                        }
+                        state.copy(
+                            posts = items,
+                            postsLoading = false,
+                            activeCommentPost = updatedCommentPost
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun refreshProfiles() {
+        viewModelScope.launch {
+            runCatching { repository.fetchPublicProfiles(30) }
+                .onSuccess { list -> _uiState.update { it.copy(profiles = list) } }
+        }
+    }
+
+    fun toggleTheme() {
+        val next = !_uiState.value.isDarkTheme
+        prefs.edit().putBoolean("dark_theme", next).apply()
+        _uiState.update { it.copy(isDarkTheme = next) }
+    }
+
+    fun clearBanner() {
+        _uiState.update { it.copy(bannerMessage = null) }
+    }
+
+    fun setNavTab(tab: NavTab) {
+        if (tab == NavTab.PROFILE && _uiState.value.currentProfile == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                navTab = tab,
+                viewedProfileId = if (tab == NavTab.PROFILE && it.viewedProfileId == null) {
+                    it.currentProfile?.uid
+                } else {
+                    it.viewedProfileId
+                }
+            )
+        }
+    }
+
+    fun setFeedTab(tab: FeedFilterTab) {
+        _uiState.update { it.copy(feedTab = tab) }
+    }
+
+    fun setPromotion(filter: PromotionFilter) {
+        _uiState.update { it.copy(selectedPromotion = filter) }
+    }
+
+    fun setSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun openHashtag(tag: String) {
+        _uiState.update {
+            it.copy(searchQuery = tag, navTab = NavTab.EXPLORE)
+        }
+    }
+
+    fun openAuthorProfile(uid: String) {
+        _uiState.update {
+            it.copy(viewedProfileId = uid, navTab = NavTab.PROFILE)
+        }
+    }
+
+    fun openCompose(clipMode: Boolean) {
+        if (_uiState.value.currentProfile == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        _uiState.update { it.copy(showComposeSheet = true, composeClipMode = clipMode) }
+    }
+
+    fun closeCompose() {
+        _uiState.update { it.copy(showComposeSheet = false) }
+    }
+
+    fun openAuthDialog() {
+        _uiState.update { it.copy(showAuthDialog = true) }
+    }
+
+    fun closeAuthDialog() {
+        _uiState.update { it.copy(showAuthDialog = false) }
+    }
+
+    fun signInWithGoogle(activityContext: Context) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, bannerMessage = null) }
+            try {
+                val credentialManager = CredentialManager.create(activityContext)
+                val googleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                    .setAutoSelectEnabled(false)
+                    .build()
+
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
+
+                val result = credentialManager.getCredential(
+                    context = activityContext,
+                    request = request
+                )
+                val cred = result.credential
+                if (cred is CustomCredential &&
+                    cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                ) {
+                    val googleTokenCred = GoogleIdTokenCredential.createFrom(cred.data)
+                    val firebaseCred = GoogleAuthProvider.getCredential(googleTokenCred.idToken, null)
+                    auth.signInWithCredential(firebaseCred).await()
+                } else {
+                    _uiState.update { it.copy(bannerMessage = "تعذر الحصول على رمز دخول Google.") }
+                }
+            } catch (err: Exception) {
+                _uiState.update {
+                    it.copy(
+                        bannerMessage = "تعذر تسجيل الدخول: تأكد من إضافة تطبيق الأندرويد وملف google-services.json في Firebase (${err.localizedMessage ?: "خطأ"})."
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(authLoading = false) }
+            }
+        }
+    }
+
+    fun signOut() {
+        auth.signOut()
+        _uiState.update {
+            if (it.navTab == NavTab.BOOKMARKS ||
+                (it.navTab == NavTab.PROFILE && it.viewedProfileId == it.currentProfile?.uid)
+            ) {
+                it.copy(navTab = NavTab.HOME, viewedProfileId = null)
+            } else {
+                it
+            }
+        }
+    }
+
+    fun toggleLike(post: Post) {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        val prev = _uiState.value.interactions
+        val liked = prev.likedIds.contains(post.postId)
+        val nextLiked = if (liked) prev.likedIds - post.postId else prev.likedIds + post.postId
+        _uiState.update { it.copy(interactions = prev.copy(likedIds = nextLiked)) }
+
+        viewModelScope.launch {
+            runCatching { repository.toggleLike(post.postId, profile.uid, liked) }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            interactions = prev,
+                            bannerMessage = err.message ?: "تعذر تحديث الإعجاب."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun toggleRepost(post: Post) {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        val prev = _uiState.value.interactions
+        val reposted = prev.repostedIds.contains(post.postId)
+        val nextReposted = if (reposted) prev.repostedIds - post.postId else prev.repostedIds + post.postId
+        _uiState.update { it.copy(interactions = prev.copy(repostedIds = nextReposted)) }
+
+        viewModelScope.launch {
+            runCatching { repository.toggleRepost(post.postId, profile.uid, reposted) }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            interactions = prev,
+                            bannerMessage = err.message ?: "تعذر تحديث إعادة النشر."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun toggleBookmark(post: Post) {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        val prev = _uiState.value.interactions
+        val bookmarked = prev.bookmarkedIds.contains(post.postId)
+        val nextBookmarked = if (bookmarked) prev.bookmarkedIds - post.postId else prev.bookmarkedIds + post.postId
+        _uiState.update { it.copy(interactions = prev.copy(bookmarkedIds = nextBookmarked)) }
+
+        viewModelScope.launch {
+            runCatching { repository.toggleBookmark(post.postId, profile.uid, bookmarked) }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            interactions = prev,
+                            bannerMessage = err.message ?: "تعذر تحديث المحفوظات."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deletePost(post: Post) {
+        val uid = _uiState.value.currentProfile?.uid ?: return
+        viewModelScope.launch {
+            runCatching { repository.deletePost(post, uid) }
+                .onFailure { err ->
+                    _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر حذف المنشور.") }
+                }
+        }
+    }
+
+    fun togglePin(post: Post) {
+        if (!_uiState.value.isAdmin) return
+        viewModelScope.launch {
+            runCatching { repository.togglePinPost(post) }
+                .onFailure { err ->
+                    _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تحديث التثبيت.") }
+                }
+        }
+    }
+
+    fun toggleFollow(targetUid: String) {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        if (profile.uid == targetUid) return
+        val prev = _uiState.value.interactions
+        val following = prev.followingIds.contains(targetUid)
+        val nextFollowing = if (following) prev.followingIds - targetUid else prev.followingIds + targetUid
+        _uiState.update { it.copy(interactions = prev.copy(followingIds = nextFollowing)) }
+
+        viewModelScope.launch {
+            runCatching {
+                repository.toggleFollow(profile.uid, targetUid, following)
+                refreshProfiles()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        interactions = prev,
+                        bannerMessage = err.message ?: "تعذر تحديث المتابعة."
+                    )
+                }
+            }
+        }
+    }
+
+    fun openComments(post: Post) {
+        _uiState.update {
+            it.copy(activeCommentPost = post, comments = emptyList(), commentsLoading = true)
+        }
+        viewModelScope.launch {
+            runCatching { repository.fetchComments(post.postId) }
+                .onSuccess { list ->
+                    _uiState.update { it.copy(comments = list, commentsLoading = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            commentsLoading = false,
+                            bannerMessage = err.message ?: "تعذر تحميل التعليقات."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun closeComments() {
+        _uiState.update { it.copy(activeCommentPost = null, comments = emptyList()) }
+    }
+
+    fun addComment(content: String) {
+        val post = _uiState.value.activeCommentPost ?: return
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repository.addComment(post.postId, profile, content) }
+                .onSuccess { added ->
+                    _uiState.update { it.copy(comments = listOf(added) + it.comments) }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر إرسال التعليق.") }
+                }
+        }
+    }
+
+    fun deleteComment(comment: Comment) {
+        val post = _uiState.value.activeCommentPost ?: return
+        viewModelScope.launch {
+            runCatching { repository.deleteComment(post.postId, comment.commentId) }
+                .onSuccess {
+                    _uiState.update { state ->
+                        state.copy(comments = state.comments.filterNot { it.commentId == comment.commentId })
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر حذف التعليق.") }
+                }
+        }
+    }
+
+    fun uploadClip(context: Context, uri: Uri, onResult: (String, ClipType) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(uploadingMedia = true, bannerMessage = null) }
+            try {
+                val (url, type) = repository.uploadMediaClip(context, uri)
+                onResult(url, type)
+            } catch (err: Exception) {
+                _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر رفع الملف.") }
+            } finally {
+                _uiState.update { it.copy(uploadingMedia = false) }
+            }
+        }
+    }
+
+    fun publishPost(
+        content: String,
+        promotion: String,
+        category: PostCategory,
+        rawVideoLink: String,
+        uploadedUrl: String,
+        uploadedType: ClipType
+    ) {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        val finalUrl: String
+        val finalType: ClipType
+        if (uploadedUrl.isNotBlank() && uploadedType != ClipType.NONE) {
+            finalUrl = uploadedUrl
+            finalType = uploadedType
+        } else if (rawVideoLink.isNotBlank()) {
+            val parsed = parseVideoLink(rawVideoLink)
+            if (!parsed.valid) {
+                _uiState.update { it.copy(bannerMessage = "يرجى إدخال رابط يوتيوب أو فيديو/صورة صحيح.") }
+                return
+            }
+            finalUrl = parsed.normalizedUrl
+            finalType = parsed.clipType
+        } else {
+            finalUrl = ""
+            finalType = ClipType.NONE
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(publishingPost = true, bannerMessage = null) }
+            try {
+                repository.createPost(
+                    profile = profile,
+                    content = content,
+                    promotion = promotion,
+                    category = category,
+                    clipUrl = finalUrl,
+                    clipType = finalType
+                )
+                _uiState.update { it.copy(showComposeSheet = false) }
+            } catch (err: Exception) {
+                _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر نشر المشاركة.") }
+            } finally {
+                _uiState.update { it.copy(publishingPost = false) }
+            }
+        }
+    }
+
+    fun publishStarterPack() {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(seedingStarter = true, bannerMessage = null) }
+            runCatching { repository.publishStarterPack(profile) }
+                .onFailure { err ->
+                    _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر نشر الأخبار الافتتاحية.") }
+                }
+            _uiState.update { it.copy(seedingStarter = false) }
+        }
+    }
+
+    fun updateProfile(
+        displayName: String,
+        handle: String,
+        bio: String,
+        favoritePromotion: String
+    ) {
+        val profile = _uiState.value.currentProfile ?: return
+        viewModelScope.launch {
+            runCatching {
+                repository.updateProfile(
+                    uid = profile.uid,
+                    displayName = displayName,
+                    handle = handle,
+                    bio = bio,
+                    favoritePromotion = favoritePromotion,
+                    avatarUrl = profile.avatarUrl
+                )
+            }.onSuccess { updated ->
+                _uiState.update { state ->
+                    state.copy(
+                        currentProfile = updated,
+                        profiles = state.profiles.map { if (it.uid == updated.uid) updated else it }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تحديث الملف الشخصي.") }
+            }
+        }
+    }
+}
