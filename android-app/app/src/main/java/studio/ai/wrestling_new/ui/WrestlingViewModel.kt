@@ -2,16 +2,21 @@ package studio.ai.wrestling_new.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
+import java.security.MessageDigest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,7 +62,9 @@ data class WrestlingUiState(
     val uploadingMedia: Boolean = false,
     val publishingPost: Boolean = false,
     val seedingStarter: Boolean = false,
-    val bannerMessage: String? = null
+    val bannerMessage: String? = null,
+    val authError: String? = null,
+    val appSha1: String = ""
 )
 
 class WrestlingViewModel(application: Application) : AndroidViewModel(application) {
@@ -66,7 +73,10 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     private val repository = WrestlingRepository()
 
     private val _uiState = MutableStateFlow(
-        WrestlingUiState(isDarkTheme = prefs.getBoolean("dark_theme", true))
+        WrestlingUiState(
+            isDarkTheme = prefs.getBoolean("dark_theme", true),
+            appSha1 = readAppSha1(application)
+        )
     )
     val uiState: StateFlow<WrestlingUiState> = _uiState.asStateFlow()
 
@@ -212,32 +222,46 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openAuthDialog() {
-        _uiState.update { it.copy(showAuthDialog = true) }
+        _uiState.update { it.copy(showAuthDialog = true, authError = null) }
     }
 
     fun closeAuthDialog() {
-        _uiState.update { it.copy(showAuthDialog = false) }
+        _uiState.update { it.copy(showAuthDialog = false, authError = null) }
     }
 
     fun signInWithGoogle(activityContext: Context) {
         viewModelScope.launch {
-            _uiState.update { it.copy(authLoading = true, bannerMessage = null) }
+            _uiState.update { it.copy(authLoading = true, authError = null, bannerMessage = null) }
             try {
                 val credentialManager = CredentialManager.create(activityContext)
-                val googleIdOption = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
-                    .setAutoSelectEnabled(false)
+                val signInOption = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                    .build()
+                val primaryRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInOption)
                     .build()
 
-                val request = GetCredentialRequest.Builder()
-                    .addCredentialOption(googleIdOption)
-                    .build()
+                val result = try {
+                    credentialManager.getCredential(
+                        context = activityContext,
+                        request = primaryRequest
+                    )
+                } catch (cancel: GetCredentialCancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    val fallbackOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                        .setAutoSelectEnabled(false)
+                        .build()
+                    val fallbackRequest = GetCredentialRequest.Builder()
+                        .addCredentialOption(fallbackOption)
+                        .build()
+                    credentialManager.getCredential(
+                        context = activityContext,
+                        request = fallbackRequest
+                    )
+                }
 
-                val result = credentialManager.getCredential(
-                    context = activityContext,
-                    request = request
-                )
                 val cred = result.credential
                 if (cred is CustomCredential &&
                     cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -246,12 +270,15 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     val firebaseCred = GoogleAuthProvider.getCredential(googleTokenCred.idToken, null)
                     auth.signInWithCredential(firebaseCred).await()
                 } else {
-                    _uiState.update { it.copy(bannerMessage = "تعذر الحصول على رمز دخول Google.") }
+                    _uiState.update { it.copy(authError = "تعذر الحصول على رمز دخول Google.") }
                 }
+            } catch (_: GetCredentialCancellationException) {
+                _uiState.update { it.copy(authError = "تم إلغاء اختيار حساب Google.") }
             } catch (err: Exception) {
+                val detail = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
                 _uiState.update {
                     it.copy(
-                        bannerMessage = "تعذر تسجيل الدخول: تأكد من إضافة تطبيق الأندرويد وملف google-services.json في Firebase (${err.localizedMessage ?: "خطأ"})."
+                        authError = "لم يكتمل تسجيل الدخول عبر Google. تأكد من تسجيل تطبيق الأندرويد (studio.ai.wrestling_new) وبصمة SHA-1 وإضافة ملف google-services.json في Firebase.\n\nالتفاصيل: $detail"
                     )
                 }
             } finally {
@@ -551,5 +578,27 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تحديث الملف الشخصي.") }
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readAppSha1(context: Context): String {
+        return runCatching {
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                )
+                info.signingInfo?.apkContentsSigners
+            } else {
+                val info = context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNATURES
+                )
+                info.signatures
+            }
+            val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return@runCatching ""
+            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { "%02X".format(it) }
+        }.getOrDefault("")
     }
 }

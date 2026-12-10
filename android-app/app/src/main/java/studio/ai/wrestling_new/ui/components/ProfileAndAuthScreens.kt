@@ -40,9 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import studio.ai.wrestling_new.data.Post
 import studio.ai.wrestling_new.data.PublicProfile
 import studio.ai.wrestling_new.data.UserInteractions
@@ -285,9 +288,14 @@ fun ProfileScreen(
 @Composable
 fun AuthPromptDialog(
     loading: Boolean,
+    authError: String?,
+    appSha1: String,
     onDismiss: () -> Unit,
     onGoogleSignIn: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -300,12 +308,45 @@ fun AuthPromptDialog(
             )
         },
         text = {
-            Text(
-                text = "سجّل دخولك بحساب Google لنشر أخبار المصارعة، رفع اللقطات، والتفاعل مع الجماهير.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "سجّل دخولك بحساب Google لنشر أخبار المصارعة، رفع اللقطات، والتفاعل مع الجماهير.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!authError.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CrimsonAccent.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = authError,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CrimsonAccent
+                        )
+                        if (appSha1.isNotBlank()) {
+                            Text(
+                                text = "SHA-1: $appSha1",
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(appSha1))
+                                    copied = true
+                                }
+                            ) {
+                                Text(if (copied) "تم نسخ البصمة" else "نسخ SHA-1")
+                            }
+                        }
+                    }
+                }
+            }
         },
         confirmButton = {
             Button(

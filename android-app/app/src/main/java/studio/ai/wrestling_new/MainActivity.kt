@@ -544,6 +544,8 @@ private fun WrestlingNewsNativeApp(
     if (state.showAuthDialog) {
         AuthPromptDialog(
             loading = state.authLoading,
+            authError = state.authError,
+            appSha1 = state.appSha1,
             onDismiss = viewModel::closeAuthDialog,
             onGoogleSignIn = { viewModel.signInWithGoogle(activityContext) }
         )

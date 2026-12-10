@@ -47,6 +47,12 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || true
           fi
 
+      - name: Cache Android Debug Keystore (keeps SHA-1 consistent)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: wrestling-news-debug-keystore-v1
+
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -56,8 +62,21 @@ jobs:
         working-directory: android-app
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Prepare downloadable APK
-        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk WrestlingNews.apk
+      - name: Prepare downloadable APK & extract SHA fingerprints
+        id: apk_info
+        run: |
+          cp android-app/app/build/outputs/apk/debug/app-debug.apk WrestlingNews.apk
+          CERT_OUT="$(keytool -printcert -jarfile WrestlingNews.apk || true)"
+          SHA1="$(printf '%s\n' "$CERT_OUT" | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//')"
+          SHA256="$(printf '%s\n' "$CERT_OUT" | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//')"
+          echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Wrestling News Android APK"
+            echo "- Package ID: \`studio.ai.wrestling_new\`"
+            echo "- SHA-1: \`$SHA1\`"
+            echo "- SHA-256: \`$SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
@@ -72,4 +91,8 @@ jobs:
           tag_name: latest-apk
           name: Wrestling News Android (Latest APK)
           prerelease: false
+          body: |
+            Wrestling News Native Android APK (`studio.ai.wrestling_new`)
+            - SHA-1: `${{ steps.apk_info.outputs.sha1 }}`
+            - SHA-256: `${{ steps.apk_info.outputs.sha256 }}`
           files: WrestlingNews.apk
