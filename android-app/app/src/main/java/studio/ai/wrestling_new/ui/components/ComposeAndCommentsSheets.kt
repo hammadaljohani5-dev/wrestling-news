@@ -153,20 +153,25 @@ fun ComposePostSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState())
             ) {
                 PromotionFilter.entries.filter { it != PromotionFilter.ALL }.forEach { promo ->
                     val active = selectedPromo == promo.wireValue
-                    FilterChip(
-                        selected = active,
+                    androidx.compose.material3.Surface(
                         onClick = { selectedPromo = promo.wireValue },
-                        label = { Text(promo.label, maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CrimsonAccent,
-                            selectedLabelColor = Color.White
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 0.dp
+                    ) {
+                        Text(
+                            text = promo.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
-                    )
+                    }
                 }
             }
 
@@ -176,20 +181,25 @@ fun ComposePostSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState())
             ) {
                 PostCategory.entries.forEach { cat ->
                     val active = selectedCategory == cat
-                    FilterChip(
-                        selected = active,
+                    androidx.compose.material3.Surface(
                         onClick = { selectedCategory = cat },
-                        label = { Text(cat.label, maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CrimsonAccent,
-                            selectedLabelColor = Color.White
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 0.dp
+                    ) {
+                        Text(
+                            text = cat.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
-                    )
+                    }
                 }
             }
 

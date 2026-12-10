@@ -17,9 +17,11 @@ val LightBg = Color(0xFFFAFAFA)
 val LightSurface = Color(0xFFFFFFFF)
 val LightBorder = Color(0xFFE4E4E7)
 
-val CrimsonAccent = Color(0xFFE11D48)
+val CrimsonAccent = Color(0xFFDC2626)
+val CrimsonBright = Color(0xFFEF4444)
 val ChampionshipGold = Color(0xFFF59E0B)
 val EmeraldAction = Color(0xFF10B981)
+val SkyReply = Color(0xFF0EA5E9)
 val MutedDarkText = Color(0xFFA1A1AA)
 val MutedLightText = Color(0xFF71717A)
 

@@ -20,8 +20,8 @@ android {
         versionName = "1.0.0"
 
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"quick-plating-46t0w\"")
-        buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyDZQf4PbiXzcLRO9rNbPfOjClzJuBHHemw\"")
-        buildConfigField("String", "FIREBASE_APP_ID", "\"1:263511277567:web:fe11d73b56ba9e2aabb1ca\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyA3mef9rhbHVgCLkrO1__CF5OM3WNbaPM8\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"1:263511277567:android:c4e15cf868ae888eabb1ca\"")
         buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"quick-plating-46t0w.firebasestorage.app\"")
         buildConfigField("String", "FIRESTORE_DB_ID", "\"ai-studio-8e02726f-8bcd-44e1-9ab1-3cb39308fe73\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"263511277567-ahi1mb30glrjn2r08h0ktqk5c3vec56e.apps.googleusercontent.com\"")
