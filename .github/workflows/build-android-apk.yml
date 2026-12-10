@@ -111,10 +111,12 @@ jobs:
         continue-on-error: true
         with:
           tag_name: latest-apk
-          name: Wrestling News Android (Latest APK)
+          name: Wrestling News Android (Build #${{ github.run_number }})
           prerelease: false
+          overwrite_files: true
+          make_latest: true
           body: |
-            Wrestling News Native Android APK (`studio.ai.wrestling_new`)
+            Wrestling News Native Android APK (`studio.ai.wrestling_new`) — Build #${{ github.run_number }}
             - SHA-1: `${{ steps.apk_info.outputs.sha1 }}`
             - SHA-256: `${{ steps.apk_info.outputs.sha256 }}`
           files: WrestlingNews.apk

@@ -693,6 +693,7 @@ private fun WrestlingNewsNativeApp(
     if (state.showAuthDialog) {
         AuthPromptDialog(
             loading = state.authLoading,
+            authStep = state.authStep,
             authError = state.authError,
             appSha1 = state.appSha1,
             onDismiss = viewModel::closeAuthDialog,
@@ -701,8 +702,11 @@ private fun WrestlingNewsNativeApp(
                 runCatching {
                     googleSignInLauncher.launch(viewModel.buildGoogleSignInIntent(activityContext))
                 }.onFailure {
-                    viewModel.signInWithGoogle(activityContext)
+                    viewModel.signInWithGoogleWebFallback(activityContext)
                 }
+            },
+            onBrowserGoogleSignIn = {
+                viewModel.signInWithGoogleWebFallback(activityContext)
             }
         )
     }

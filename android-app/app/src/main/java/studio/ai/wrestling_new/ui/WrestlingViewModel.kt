@@ -26,12 +26,14 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,6 +81,7 @@ data class WrestlingUiState(
     val seedingStarter: Boolean = false,
     val bannerMessage: String? = null,
     val authError: String? = null,
+    val authStep: String = "",
     val appSha1: String = ""
 )
 
@@ -120,6 +123,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private suspend fun syncSignedInUser(user: FirebaseUser) {
+        _uiState.update { it.copy(authStep = "جاري تجهيز ملفك الشخصي...") }
         try {
             withTimeout(15_000L) {
                 coroutineScope {
@@ -137,6 +141,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                             interactions = interactions,
                             showAuthDialog = false,
                             authLoading = false,
+                            authStep = "",
                             authError = null
                         )
                     }
@@ -148,6 +153,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     authLoading = false,
+                    authStep = "",
                     authError = "استغرق تحميل بيانات الحساب وقتاً طويلاً. تحقق من الإنترنت وأعد المحاولة.",
                     bannerMessage = "استغرق تحميل بيانات الحساب وقتاً طويلاً."
                 )
@@ -157,6 +163,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     authLoading = false,
+                    authStep = "",
                     authError = msg,
                     bannerMessage = msg
                 )
@@ -274,13 +281,13 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openAuthDialog() {
-        _uiState.update { it.copy(showAuthDialog = true, authError = null) }
+        _uiState.update { it.copy(showAuthDialog = true, authError = null, authStep = "") }
     }
 
     fun closeAuthDialog() {
         signInJob?.cancel()
         signInJob = null
-        _uiState.update { it.copy(showAuthDialog = false, authLoading = false, authError = null) }
+        _uiState.update { it.copy(showAuthDialog = false, authLoading = false, authStep = "", authError = null) }
     }
 
     @Suppress("DEPRECATION")
@@ -295,7 +302,28 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun beginGoogleSignInLoading() {
         signInJob?.cancel()
-        _uiState.update { it.copy(authLoading = true, authError = null, bannerMessage = null) }
+        _uiState.update {
+            it.copy(
+                authLoading = true,
+                authStep = "جاري فتح نافذة حسابات Google...",
+                authError = null,
+                bannerMessage = null
+            )
+        }
+        signInJob = viewModelScope.launch {
+            delay(15_000L)
+            _uiState.update {
+                if (it.authLoading) {
+                    it.copy(
+                        authLoading = false,
+                        authStep = "",
+                        authError = "تأخرت استجابة Google على هذا الجهاز. اضغط زر «الدخول عبر المتصفح (بديل سريع)» بالأسفل."
+                    )
+                } else {
+                    it
+                }
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -306,19 +334,27 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         authLoading = false,
+                        authStep = "",
                         authError = "تم إلغاء اختيار حساب Google."
                     )
                 }
                 return@launch
             }
-            _uiState.update { it.copy(authLoading = true, authError = null, bannerMessage = null) }
+            _uiState.update {
+                it.copy(
+                    authLoading = true,
+                    authStep = "جاري تأكيد الحساب مع Firebase...",
+                    authError = null,
+                    bannerMessage = null
+                )
+            }
             try {
                 val task = GoogleSignIn.getSignedInAccountFromIntent(data)
                 val account = task.getResult(ApiException::class.java)
                 val idToken = account?.idToken
                 if (idToken.isNullOrBlank()) {
                     _uiState.update {
-                        it.copy(authError = "تعذر الحصول على رمز دخول Google. تأكد من مطابقة SHA-1 في Firebase.")
+                        it.copy(authError = "تعذر الحصول على رمز دخول Google. اضغط زر «الدخول عبر المتصفح (بديل سريع)».")
                     }
                     return@launch
                 }
@@ -339,14 +375,14 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     GoogleSignInStatusCodes.SIGN_IN_CANCELLED -> "تم إلغاء اختيار حساب Google."
                     CommonStatusCodes.NETWORK_ERROR -> "تعذر الاتصال بالإنترنت. تحقق من الشبكة وجرب مرة أخرى."
                     CommonStatusCodes.DEVELOPER_ERROR ->
-                        "خطأ ربط بصمة التطبيق (SHA-1) في Firebase (كود 10). تأكد من حفظ بصمة SHA-1 في Project Settings."
+                        "خطأ ربط بصمة التطبيق (SHA-1) في Firebase (كود 10). استخدم زر «الدخول عبر المتصفح (بديل سريع)» بالأسفل."
                     else ->
-                        "لم يكتمل تسجيل الدخول عبر Google (كود ${apiEx.statusCode})."
+                        "لم يكتمل تسجيل الدخول عبر Google (كود ${apiEx.statusCode}). جرّب زر «الدخول عبر المتصفح (بديل سريع)»."
                 }
                 _uiState.update { it.copy(authError = msg) }
             } catch (_: TimeoutCancellationException) {
                 _uiState.update {
-                    it.copy(authError = "استغرق الاتصال بـ Firebase وقتاً طويلاً. جرّب مرة أخرى.")
+                    it.copy(authError = "استغرق الاتصال بـ Firebase وقتاً طويلاً. جرّب «الدخول عبر المتصفح (بديل سريع)».")
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -354,7 +390,58 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 val detail = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
                 _uiState.update { it.copy(authError = "تعذر تسجيل الدخول: $detail") }
             } finally {
-                _uiState.update { it.copy(authLoading = false) }
+                _uiState.update { it.copy(authLoading = false, authStep = "") }
+            }
+        }
+    }
+
+    fun signInWithGoogleWebFallback(activityContext: Context) {
+        val activity = activityContext.findActivity() ?: run {
+            _uiState.update { it.copy(authError = "تعذر فتح متصفح تسجيل الدخول على هذا الجهاز.") }
+            return
+        }
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    authLoading = true,
+                    authStep = "جاري فتح صفحة Google عبر المتصفح...",
+                    authError = null,
+                    bannerMessage = null
+                )
+            }
+            try {
+                val provider = OAuthProvider.newBuilder("google.com")
+                    .addCustomParameter("prompt", "select_account")
+                    .build()
+                val pending = auth.pendingAuthResult
+                val authResult = if (pending != null) {
+                    withTimeout(15_000L) { pending.await() }
+                } else {
+                    withTimeout(45_000L) {
+                        auth.startActivityForSignInWithProvider(activity, provider).await()
+                    }
+                }
+                val signedInUser = authResult.user ?: auth.currentUser
+                if (signedInUser != null) {
+                    accountSyncJob?.cancel()
+                    syncSignedInUser(signedInUser)
+                } else {
+                    _uiState.update { it.copy(authError = "تعذر إتمام المصادقة مع Firebase.") }
+                }
+            } catch (_: TimeoutCancellationException) {
+                _uiState.update {
+                    it.copy(authError = "انتهت مهلة تسجيل الدخول عبر المتصفح. جرّب مرة أخرى.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Exception) {
+                val detail = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
+                _uiState.update {
+                    it.copy(authError = "تعذر تسجيل الدخول عبر المتصفح: $detail")
+                }
+            } finally {
+                _uiState.update { it.copy(authLoading = false, authStep = "") }
             }
         }
     }

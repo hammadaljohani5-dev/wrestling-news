@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.R
 import studio.ai.wrestling_new.data.Post
 import studio.ai.wrestling_new.data.PublicProfile
@@ -459,10 +460,12 @@ fun ProfileScreen(
 @Composable
 fun AuthPromptDialog(
     loading: Boolean,
+    authStep: String,
     authError: String?,
     appSha1: String,
     onDismiss: () -> Unit,
-    onGoogleSignIn: () -> Unit
+    onGoogleSignIn: () -> Unit,
+    onBrowserGoogleSignIn: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
@@ -556,10 +559,29 @@ fun AuthPromptDialog(
                 if (loading) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "جاري الاتصال بحساب Google... يمكنك الإغلاق والمحاولة مجدداً إذا تأخر.",
+                        text = authStep.ifBlank { "جاري الاتصال بحساب Google..." },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = onBrowserGoogleSignIn,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Text(
+                        text = "الدخول عبر المتصفح (بديل سريع)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
@@ -600,6 +622,13 @@ fun AuthPromptDialog(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
             }
         }
     }
