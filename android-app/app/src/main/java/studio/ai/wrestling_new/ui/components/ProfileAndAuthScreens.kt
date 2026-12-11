@@ -53,7 +53,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -460,9 +463,20 @@ fun AuthPromptDialog(
     loading: Boolean,
     authStep: String,
     authError: String?,
+    appSha1: String = "",
+    appSha256: String = "",
     onDismiss: () -> Unit,
     onGoogleSignIn: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
+    var copiedLabel by remember(authError) { mutableStateOf<String?>(null) }
+    val showCertHelper = !authError.isNullOrBlank() && (
+        authError.contains("SHA-1", ignoreCase = true) ||
+            authError.contains("certificate hash", ignoreCase = true) ||
+            authError.contains("INVALID_CERT_HASH", ignoreCase = true)
+        )
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -579,7 +593,8 @@ fun AuthPromptDialog(
 
                     if (!authError.isNullOrBlank()) {
                         Spacer(Modifier.height(14.dp))
-                        Box(
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(CrimsonAccent.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
@@ -591,6 +606,68 @@ fun AuthPromptDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = CrimsonBright
                             )
+                            if (showCertHelper && appSha1.isNotBlank()) {
+                                HorizontalDivider(color = CrimsonAccent.copy(alpha = 0.25f))
+                                Text(
+                                    text = "SHA-1:\n$appSha1",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(appSha1))
+                                            copiedLabel = "تم نسخ SHA-1"
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("نسخ SHA-1", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    if (appSha256.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(appSha256))
+                                                copiedLabel = "تم نسخ SHA-256"
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("نسخ SHA-256", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            uriHandler.openUri("https://console.firebase.google.com/project/${BuildConfig.FIREBASE_PROJECT_ID}/settings/general")
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "فتح إعدادات Firebase لإضافة البصمة",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CrimsonBright
+                                    )
+                                }
+                                if (copiedLabel != null) {
+                                    Text(
+                                        text = copiedLabel.orEmpty(),
+                                        fontSize = 11.sp,
+                                        color = ChampionshipGold,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
                         }
                     }
 

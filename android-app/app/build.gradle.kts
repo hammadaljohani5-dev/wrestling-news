@@ -16,8 +16,8 @@ android {
         applicationId = "studio.ai.wrestling_new"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.7"
+        versionCode = 9
+        versionName = "1.0.9"
 
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"quick-plating-46t0w\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyA3mef9rhbHVgCLkrO1__CF5OM3WNbaPM8\"")

@@ -706,9 +706,11 @@ private fun WrestlingNewsNativeApp(
             loading = state.authLoading,
             authStep = state.authStep,
             authError = state.authError,
+            appSha1 = state.appSha1,
+            appSha256 = state.appSha256,
             onDismiss = viewModel::closeAuthDialog,
             onGoogleSignIn = {
-                viewModel.signInWithGoogleWebFallback(activityContext)
+                viewModel.signInWithGoogleSmart(activityContext)
             }
         )
     }

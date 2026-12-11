@@ -84,7 +84,8 @@ data class WrestlingUiState(
     val bannerMessage: String? = null,
     val authError: String? = null,
     val authStep: String = "",
-    val appSha1: String = ""
+    val appSha1: String = "",
+    val appSha256: String = ""
 )
 
 class WrestlingViewModel(application: Application) : AndroidViewModel(application) {
@@ -95,7 +96,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(
         WrestlingUiState(
             isDarkTheme = prefs.getBoolean("dark_theme", true),
-            appSha1 = readAppSha1(application)
+            appSha1 = readAppFingerprint(application, "SHA-1"),
+            appSha256 = readAppFingerprint(application, "SHA-256")
         )
     )
     val uiState: StateFlow<WrestlingUiState> = _uiState.asStateFlow()
@@ -181,15 +183,6 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         auth.addAuthStateListener(authListener)
-        auth.pendingAuthResult?.addOnSuccessListener { result ->
-            val recoveredUser = result?.user ?: auth.currentUser
-            if (recoveredUser != null && _uiState.value.currentProfile?.uid != recoveredUser.uid) {
-                accountSyncJob?.cancel()
-                accountSyncJob = viewModelScope.launch {
-                    syncSignedInUser(recoveredUser)
-                }
-            }
-        }
         subscribeToPosts()
         refreshProfiles()
     }
@@ -430,7 +423,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun signInWithGoogleWebFallback(activityContext: Context) {
+    fun signInWithGoogleSmart(activityContext: Context) {
         val activity = activityContext.findActivity() ?: run {
             _uiState.update { it.copy(authError = "تعذر فتح نافذة تسجيل الدخول على هذا الجهاز.") }
             return
@@ -440,7 +433,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     authLoading = true,
-                    authStep = "جاري فتح صفحة تسجيل الدخول بحساب Google...",
+                    authStep = "جاري فتح اختيار حساب Google...",
                     authError = null,
                     bannerMessage = null
                 )
@@ -455,12 +448,24 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
 
+                // Step 1: Try native Android Credential Manager first (no browser redirect needed)
+                val credentialUser = tryCredentialManagerSignIn(activity)
+                if (credentialUser != null) {
+                    accountSyncJob?.cancel()
+                    syncSignedInUser(credentialUser)
+                    completed = true
+                    return@launch
+                }
+
+                // Step 2: Automatic fallback to Firebase Browser OAuth (GenericIdpActivity)
+                _uiState.update {
+                    it.copy(authStep = "جاري متابعة الدخول عبر صفحة Google...")
+                }
                 val provider = OAuthProvider.newBuilder("google.com")
-                    .setScopes(listOf("email", "profile"))
                     .addCustomParameter("prompt", "select_account")
                     .build()
                 val pendingResult = runCatching {
-                    auth.pendingAuthResult?.let { withTimeout(8_000L) { it.await() } }
+                    auth.pendingAuthResult?.let { withTimeout(6_000L) { it.await() } }
                 }.getOrNull()
                 val authResult = pendingResult ?: withTimeout(90_000L) {
                     auth.startActivityForSignInWithProvider(activity, provider).await()
@@ -473,6 +478,10 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 } else {
                     _uiState.update { it.copy(authError = "تعذر إتمام المصادقة مع الحساب.") }
                 }
+            } catch (_: GetCredentialCancellationException) {
+                _uiState.update {
+                    it.copy(authError = "تم إلغاء اختيار حساب Google.")
+                }
             } catch (_: TimeoutCancellationException) {
                 _uiState.update {
                     it.copy(authError = "انتهت مهلة تسجيل الدخول. تأكد من الإنترنت وجرّب مرة أخرى.")
@@ -482,6 +491,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (err: Exception) {
                 val raw = err.localizedMessage.orEmpty()
                 val friendly = when {
+                    raw.contains("certificate hash", ignoreCase = true) ||
+                        raw.contains("INVALID_CERT_HASH", ignoreCase = true) ->
+                        "بصمة التطبيق (SHA-1) غير مسجّلة أو غير مطابقة في Firebase للتطبيق (studio.ai.wrestling_new). انسخ البصمة بالأسفل وأضفها في إعدادات التطبيق داخل Firebase ثم اضغط حفظ."
                     raw.contains("canceled", ignoreCase = true) ||
                         raw.contains("cancelled", ignoreCase = true) ->
                         "لم يكتمل تسجيل الدخول عبر المتصفح. إذا ظهرت صفحة خطأ في المتصفح جرّب بيانات الجوال (4G/5G) أو إيقاف DNS الخاص ثم أعد المحاولة."
@@ -500,6 +512,65 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
+    }
+
+    private suspend fun tryCredentialManagerSignIn(activity: Activity): FirebaseUser? {
+        return try {
+            val credentialManager = CredentialManager.create(activity)
+            val signInOption = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                .build()
+            val primaryRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
+                .build()
+
+            val result = try {
+                withTimeout(15_000L) {
+                    credentialManager.getCredential(
+                        context = activity,
+                        request = primaryRequest
+                    )
+                }
+            } catch (_: NoCredentialException) {
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                withTimeout(15_000L) {
+                    credentialManager.getCredential(
+                        context = activity,
+                        request = fallbackRequest
+                    )
+                }
+            }
+
+            val cred = result.credential
+            if (cred is CustomCredential &&
+                cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+            ) {
+                val googleTokenCred = GoogleIdTokenCredential.createFrom(cred.data)
+                val firebaseCred = GoogleAuthProvider.getCredential(googleTokenCred.idToken, null)
+                val authResult = withTimeout(15_000L) {
+                    auth.signInWithCredential(firebaseCred).await()
+                }
+                authResult.user ?: auth.currentUser
+            } else {
+                null
+            }
+        } catch (cancel: GetCredentialCancellationException) {
+            throw cancel
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun signInWithGoogleWebFallback(activityContext: Context) {
+        signInWithGoogleSmart(activityContext)
     }
 
     fun signInWithGoogle(activityContext: Context) {
@@ -875,7 +946,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     @Suppress("DEPRECATION")
-    private fun readAppSha1(context: Context): String {
+    private fun readAppFingerprint(context: Context, algorithm: String): String {
         return runCatching {
             val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val info = context.packageManager.getPackageInfo(
@@ -891,7 +962,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 info.signatures
             }
             val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return@runCatching ""
-            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            val digest = MessageDigest.getInstance(algorithm).digest(certBytes)
             digest.joinToString(":") { "%02X".format(it) }
         }.getOrDefault("")
     }
