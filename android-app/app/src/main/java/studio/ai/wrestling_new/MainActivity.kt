@@ -2,10 +2,8 @@ package studio.ai.wrestling_new
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -123,11 +121,6 @@ private fun WrestlingNewsNativeApp(
     viewModel: WrestlingViewModel
 ) {
     val activityContext = LocalContext.current
-    val googleSignInLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        viewModel.handleGoogleSignInResult(result.resultCode, result.data)
-    }
 
     val filteredPosts = remember(
         state.posts,
@@ -695,17 +688,8 @@ private fun WrestlingNewsNativeApp(
             loading = state.authLoading,
             authStep = state.authStep,
             authError = state.authError,
-            appSha1 = state.appSha1,
             onDismiss = viewModel::closeAuthDialog,
             onGoogleSignIn = {
-                viewModel.beginGoogleSignInLoading()
-                runCatching {
-                    googleSignInLauncher.launch(viewModel.buildGoogleSignInIntent(activityContext))
-                }.onFailure {
-                    viewModel.signInWithGoogleWebFallback(activityContext)
-                }
-            },
-            onBrowserGoogleSignIn = {
                 viewModel.signInWithGoogleWebFallback(activityContext)
             }
         )

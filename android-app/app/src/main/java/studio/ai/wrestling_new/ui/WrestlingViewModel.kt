@@ -403,7 +403,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun signInWithGoogleWebFallback(activityContext: Context) {
         val activity = activityContext.findActivity() ?: run {
-            _uiState.update { it.copy(authError = "تعذر فتح متصفح تسجيل الدخول على هذا الجهاز.") }
+            _uiState.update { it.copy(authError = "تعذر فتح نافذة تسجيل الدخول على هذا الجهاز.") }
             return
         }
         signInJob?.cancel()
@@ -411,20 +411,29 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     authLoading = true,
-                    authStep = "جاري فتح صفحة Google عبر المتصفح...",
+                    authStep = "جاري فتح صفحة تسجيل الدخول بحساب Google...",
                     authError = null,
                     bannerMessage = null
                 )
             }
+            var completed = false
             try {
+                val existingUser = auth.currentUser
+                if (existingUser != null) {
+                    accountSyncJob?.cancel()
+                    syncSignedInUser(existingUser)
+                    completed = true
+                    return@launch
+                }
+
                 val provider = OAuthProvider.newBuilder("google.com")
                     .addCustomParameter("prompt", "select_account")
                     .build()
                 val pending = auth.pendingAuthResult
                 val authResult = if (pending != null) {
-                    withTimeout(15_000L) { pending.await() }
+                    withTimeout(20_000L) { pending.await() }
                 } else {
-                    withTimeout(45_000L) {
+                    withTimeout(90_000L) {
                         auth.startActivityForSignInWithProvider(activity, provider).await()
                     }
                 }
@@ -432,22 +441,34 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 if (signedInUser != null) {
                     accountSyncJob?.cancel()
                     syncSignedInUser(signedInUser)
+                    completed = true
                 } else {
-                    _uiState.update { it.copy(authError = "تعذر إتمام المصادقة مع Firebase.") }
+                    _uiState.update { it.copy(authError = "تعذر إتمام المصادقة مع الحساب.") }
                 }
             } catch (_: TimeoutCancellationException) {
                 _uiState.update {
-                    it.copy(authError = "انتهت مهلة تسجيل الدخول عبر المتصفح. جرّب مرة أخرى.")
+                    it.copy(authError = "انتهت مهلة تسجيل الدخول. تأكد من الإنترنت وجرّب مرة أخرى.")
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (err: Exception) {
-                val detail = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
-                _uiState.update {
-                    it.copy(authError = "تعذر تسجيل الدخول عبر المتصفح: $detail")
+                val raw = err.localizedMessage.orEmpty()
+                val friendly = when {
+                    raw.contains("canceled", ignoreCase = true) ||
+                        raw.contains("cancelled", ignoreCase = true) ->
+                        "تم إلغاء تسجيل الدخول عبر حساب Google."
+                    raw.contains("headful", ignoreCase = true) ->
+                        "نافذة تسجيل الدخول مفتوحة بالفعل، أكمل تسجيل الدخول أو أعد المحاولة بعد لحظة."
+                    raw.contains("network", ignoreCase = true) ->
+                        "تعذر الاتصال بالإنترنت. تحقق من الشبكة وجرّب مرة أخرى."
+                    else ->
+                        "تعذر تسجيل الدخول: ${raw.ifBlank { err.javaClass.simpleName }}"
                 }
+                _uiState.update { it.copy(authError = friendly) }
             } finally {
-                _uiState.update { it.copy(authLoading = false, authStep = "") }
+                if (!completed) {
+                    _uiState.update { it.copy(authLoading = false, authStep = "") }
+                }
             }
         }
     }

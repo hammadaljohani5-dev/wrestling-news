@@ -53,9 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -462,14 +460,9 @@ fun AuthPromptDialog(
     loading: Boolean,
     authStep: String,
     authError: String?,
-    appSha1: String,
     onDismiss: () -> Unit,
-    onGoogleSignIn: () -> Unit,
-    onBrowserGoogleSignIn: () -> Unit
+    onGoogleSignIn: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -566,65 +559,24 @@ fun AuthPromptDialog(
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
-
-                OutlinedButton(
-                    onClick = onBrowserGoogleSignIn,
-                    enabled = !loading,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                ) {
-                    Text(
-                        text = "الدخول عبر المتصفح (بديل سريع)",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
                 if (!authError.isNullOrBlank()) {
                     Spacer(Modifier.height(14.dp))
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(CrimsonAccent.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
                             .border(1.dp, CrimsonAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(12.dp)
                     ) {
                         Text(
                             text = authError,
                             style = MaterialTheme.typography.labelMedium,
                             color = CrimsonBright
                         )
-                        if (appSha1.isNotBlank()) {
-                            Text(
-                                text = "SHA-1: $appSha1",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            TextButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(appSha1))
-                                    copied = true
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = if (copied) "تم نسخ SHA-1" else "نسخ SHA-1",
-                                    color = CrimsonBright,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "v${BuildConfig.VERSION_NAME}",
                     fontSize = 10.sp,
