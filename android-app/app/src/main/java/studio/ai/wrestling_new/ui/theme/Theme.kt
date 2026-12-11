@@ -1,14 +1,18 @@
 package studio.ai.wrestling_new.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import studio.ai.wrestling_new.R
 
 val ObsidianBg = Color(0xFF090A0F)
 val ObsidianSurface = Color(0xFF12151C)
@@ -24,6 +28,15 @@ val EmeraldAction = Color(0xFF10B981)
 val SkyReply = Color(0xFF0EA5E9)
 val MutedDarkText = Color(0xFFA1A1AA)
 val MutedLightText = Color(0xFF64748B)
+
+val WrestlingFontFamily = FontFamily(
+    Font(R.font.ibm_plex_sans_arabic_regular, FontWeight.Normal),
+    Font(R.font.ibm_plex_sans_arabic_medium, FontWeight.Medium),
+    Font(R.font.ibm_plex_sans_arabic_semibold, FontWeight.SemiBold),
+    Font(R.font.ibm_plex_sans_arabic_bold, FontWeight.Bold),
+    Font(R.font.ibm_plex_sans_arabic_bold, FontWeight.ExtraBold),
+    Font(R.font.ibm_plex_sans_arabic_bold, FontWeight.Black)
+)
 
 private val DarkPalette = darkColorScheme(
     primary = CrimsonAccent,
@@ -54,30 +67,97 @@ private val LightPalette = lightColorScheme(
 )
 
 private val WrestlingTypography = Typography(
-    titleLarge = TextStyle(
-        fontWeight = FontWeight.ExtraBold,
+    displayLarge = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 32.sp,
+        lineHeight = 40.sp
+    ),
+    displayMedium = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 36.sp
+    ),
+    displaySmall = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 32.sp
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 32.sp
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 21.sp,
-        lineHeight = 28.sp
+        lineHeight = 29.sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 26.sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 21.sp,
+        lineHeight = 29.sp
     ),
     titleMedium = TextStyle(
+        fontFamily = WrestlingFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
-        lineHeight = 23.sp
+        lineHeight = 24.sp
+    ),
+    titleSmall = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
+        fontFamily = WrestlingFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 24.sp
     ),
     bodyMedium = TextStyle(
+        fontFamily = WrestlingFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 21.sp
+        lineHeight = 22.sp
+    ),
+    bodySmall = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 18.sp
+    ),
+    labelLarge = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontFeatureSettings = "tnum"
     ),
     labelMedium = TextStyle(
+        fontFamily = WrestlingFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
+        fontFeatureSettings = "tnum"
+    ),
+    labelSmall = TextStyle(
+        fontFamily = WrestlingFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
         fontFeatureSettings = "tnum"
     )
 )
@@ -89,7 +169,11 @@ fun WrestlingNewsTheme(
 ) {
     MaterialTheme(
         colorScheme = if (darkTheme) DarkPalette else LightPalette,
-        typography = WrestlingTypography,
-        content = content
-    )
+        typography = WrestlingTypography
+    ) {
+        ProvideTextStyle(
+            value = TextStyle(fontFamily = WrestlingFontFamily),
+            content = content
+        )
+    }
 }

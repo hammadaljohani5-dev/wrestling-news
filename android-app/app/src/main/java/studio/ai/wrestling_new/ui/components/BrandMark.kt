@@ -1,73 +1,54 @@
 package studio.ai.wrestling_new.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import studio.ai.wrestling_new.R
+import studio.ai.wrestling_new.ui.theme.ChampionshipGold
 
 @Composable
 fun WrestlingBrandMark(
     size: Dp = 30.dp,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(size)) {
-        val sx = this.size.width / 40f
-        val sy = this.size.height / 40f
-
-        drawRoundRect(
-            color = Color(0xFFDC2626),
-            topLeft = Offset.Zero,
-            size = this.size,
-            cornerRadius = CornerRadius(10f * sx, 10f * sy)
-        )
-
-        fun drawRope(ySide: Float, yPeak: Float, alpha: Float, strokeW: Float) {
-            val path = Path().apply {
-                moveTo(9f * sx, ySide * sy)
-                lineTo(20f * sx, yPeak * sy)
-                lineTo(31f * sx, ySide * sy)
-            }
-            drawPath(
-                path = path,
-                color = Color.White.copy(alpha = alpha),
-                style = Stroke(width = strokeW * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val shape = RoundedCornerShape(if (size >= 44.dp) 14.dp else 9.dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .border(
+                width = 1.dp,
+                color = ChampionshipGold.copy(alpha = 0.42f),
+                shape = shape
             )
-        }
-
-        drawRope(14.5f, 9.5f, 1f, 2.2f)
-        drawRope(20f, 15f, 0.85f, 2.0f)
-        drawRope(25.5f, 20.5f, 0.7f, 1.8f)
-
-        drawLine(
-            color = Color.White,
-            start = Offset(9f * sx, 13f * sy),
-            end = Offset(9f * sx, 29f * sy),
-            strokeWidth = 2.2f * sx,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = Color.White,
-            start = Offset(31f * sx, 13f * sy),
-            end = Offset(31f * sx, 29f * sy),
-            strokeWidth = 2.2f * sx,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = Color(0xFFFBBF24),
-            start = Offset(20f * sx, 9f * sy),
-            end = Offset(20f * sx, 31f * sy),
-            strokeWidth = 2.4f * sx,
-            cap = StrokeCap.Round
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.app_brand_icon),
+            contentDescription = "Wrestling News",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = 1.18f
+                    scaleY = 1.18f
+                }
         )
     }
 }
