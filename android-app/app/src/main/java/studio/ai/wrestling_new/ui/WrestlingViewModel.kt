@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.util.Patterns
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -23,10 +24,13 @@ import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.OAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -83,7 +87,9 @@ data class WrestlingUiState(
     val seedingStarter: Boolean = false,
     val bannerMessage: String? = null,
     val authError: String? = null,
+    val authNotice: String? = null,
     val authStep: String = "",
+    val pendingVerificationEmail: String? = null,
     val appSha1: String = "",
     val appSha256: String = ""
 )
@@ -109,6 +115,22 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         if (user != null) {
+            if (!user.isEmailVerified) {
+                accountSyncJob?.cancel()
+                if (signInJob?.isActive != true) {
+                    _uiState.update {
+                        it.copy(
+                            currentProfile = null,
+                            isAdmin = false,
+                            interactions = UserInteractions(),
+                            pendingVerificationEmail = user.email ?: "بريدك الإلكتروني",
+                            authLoading = false,
+                            authStep = ""
+                        )
+                    }
+                }
+                return@AuthStateListener
+            }
             if (_uiState.value.currentProfile?.uid == user.uid) return@AuthStateListener
             accountSyncJob?.cancel()
             accountSyncJob = viewModelScope.launch {
@@ -120,7 +142,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 it.copy(
                     currentProfile = null,
                     isAdmin = false,
-                    interactions = UserInteractions()
+                    interactions = UserInteractions(),
+                    pendingVerificationEmail = null
                 )
             }
         }
@@ -146,7 +169,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                             showAuthDialog = false,
                             authLoading = false,
                             authStep = "",
-                            authError = null
+                            authError = null,
+                            authNotice = null,
+                            pendingVerificationEmail = null
                         )
                     }
                     if (postsJob?.isActive != true || _uiState.value.posts.isEmpty()) {
@@ -309,13 +334,316 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openAuthDialog() {
-        _uiState.update { it.copy(showAuthDialog = true, authError = null, authStep = "") }
+        val unverifiedEmail = auth.currentUser?.takeIf { !it.isEmailVerified }?.email
+        _uiState.update {
+            it.copy(
+                showAuthDialog = true,
+                authError = null,
+                authNotice = null,
+                authStep = "",
+                pendingVerificationEmail = unverifiedEmail
+            )
+        }
     }
 
     fun closeAuthDialog() {
         signInJob?.cancel()
         signInJob = null
-        _uiState.update { it.copy(showAuthDialog = false, authLoading = false, authStep = "", authError = null) }
+        _uiState.update {
+            it.copy(
+                showAuthDialog = false,
+                authLoading = false,
+                authStep = "",
+                authError = null,
+                authNotice = null
+            )
+        }
+    }
+
+    fun signInWithEmail(email: String, password: String) {
+        val cleanEmail = email.trim()
+        if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+            _uiState.update { it.copy(authError = "أدخل بريداً إلكترونياً صحيحاً.", authNotice = null) }
+            return
+        }
+        if (password.length < 6) {
+            _uiState.update { it.copy(authError = "كلمة المرور يجب أن تكون 6 أحرف على الأقل.", authNotice = null) }
+            return
+        }
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    authLoading = true,
+                    authStep = "جاري تسجيل الدخول بالبريد الإلكتروني...",
+                    authError = null,
+                    authNotice = null,
+                    bannerMessage = null
+                )
+            }
+            var completed = false
+            try {
+                val result = withTimeout(20_000L) {
+                    auth.signInWithEmailAndPassword(cleanEmail, password).await()
+                }
+                val user = result.user ?: auth.currentUser
+                if (user == null) {
+                    _uiState.update { it.copy(authError = "تعذر تسجيل الدخول بهذا البريد.") }
+                    return@launch
+                }
+                runCatching { withTimeout(10_000L) { user.reload().await() } }
+                if (!user.isEmailVerified) {
+                    runCatching { withTimeout(10_000L) { user.sendEmailVerification().await() } }
+                    _uiState.update {
+                        it.copy(
+                            pendingVerificationEmail = user.email ?: cleanEmail,
+                            authNotice = "حسابك بانتظار التفعيل. تم إرسال رابط التفعيل إلى ${user.email ?: cleanEmail}."
+                        )
+                    }
+                    return@launch
+                }
+                withTimeout(10_000L) { user.getIdToken(true).await() }
+                accountSyncJob?.cancel()
+                syncSignedInUser(user)
+                completed = true
+            } catch (cancel: CancellationException) {
+                if (cancel is TimeoutCancellationException) {
+                    _uiState.update { it.copy(authError = "استغرق الاتصال وقتاً طويلاً. تحقق من الإنترنت وأعد المحاولة.") }
+                } else {
+                    throw cancel
+                }
+            } catch (err: Exception) {
+                _uiState.update { it.copy(authError = mapEmailAuthError(err)) }
+            } finally {
+                if (!completed) {
+                    _uiState.update { it.copy(authLoading = false, authStep = "") }
+                }
+            }
+        }
+    }
+
+    fun signUpWithEmail(displayName: String, email: String, password: String) {
+        val cleanName = displayName.trim().ifEmpty { "مشجع مصارعة" }
+        val cleanEmail = email.trim()
+        if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+            _uiState.update { it.copy(authError = "أدخل بريداً إلكترونياً صحيحاً.", authNotice = null) }
+            return
+        }
+        if (password.length < 6) {
+            _uiState.update { it.copy(authError = "كلمة المرور يجب أن تكون 6 أحرف على الأقل.", authNotice = null) }
+            return
+        }
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    authLoading = true,
+                    authStep = "جاري إنشاء الحساب وإرسال رابط التفعيل...",
+                    authError = null,
+                    authNotice = null,
+                    bannerMessage = null
+                )
+            }
+            try {
+                val result = withTimeout(20_000L) {
+                    auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+                }
+                val user = result.user ?: auth.currentUser
+                    ?: throw IllegalStateException("تعذر إنشاء الحساب.")
+                runCatching {
+                    withTimeout(10_000L) {
+                        val update = UserProfileChangeRequest.Builder()
+                            .setDisplayName(cleanName)
+                            .build()
+                        user.updateProfile(update).await()
+                    }
+                }
+                withTimeout(12_000L) {
+                    user.sendEmailVerification().await()
+                }
+                _uiState.update {
+                    it.copy(
+                        pendingVerificationEmail = user.email ?: cleanEmail,
+                        authNotice = "تم إنشاء الحساب وإرسال رابط التفعيل إلى ${user.email ?: cleanEmail}. افتح الرسالة واضغط الرابط ثم اضغط «تحققت من بريدي — دخول الآن»."
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                if (cancel is TimeoutCancellationException) {
+                    _uiState.update { it.copy(authError = "استغرق الاتصال وقتاً طويلاً. تحقق من الإنترنت وأعد المحاولة.") }
+                } else {
+                    throw cancel
+                }
+            } catch (err: Exception) {
+                _uiState.update { it.copy(authError = mapEmailAuthError(err)) }
+            } finally {
+                _uiState.update { it.copy(authLoading = false, authStep = "") }
+            }
+        }
+    }
+
+    fun verifyEmailAndContinue() {
+        val user = auth.currentUser
+        if (user == null) {
+            _uiState.update { it.copy(pendingVerificationEmail = null, authError = "انتهت الجلسة، سجل الدخول بالبريد مرة أخرى.") }
+            return
+        }
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    authLoading = true,
+                    authStep = "جاري التحقق من تفعيل البريد...",
+                    authError = null,
+                    authNotice = null
+                )
+            }
+            var completed = false
+            try {
+                withTimeout(15_000L) {
+                    user.reload().await()
+                    user.getIdToken(true).await()
+                }
+                if (user.isEmailVerified) {
+                    accountSyncJob?.cancel()
+                    syncSignedInUser(user)
+                    completed = true
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            authError = "لم يتم تأكيد البريد بعد. افتح رسالة التفعيل في بريدك (تحقق أيضاً من مجلد Spam) واضغط الرابط ثم أعد المحاولة."
+                        )
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                if (cancel is TimeoutCancellationException) {
+                    _uiState.update { it.copy(authError = "انتهت مهلة التحقق. تأكد من الإنترنت وجرّب مرة أخرى.") }
+                } else {
+                    throw cancel
+                }
+            } catch (err: Exception) {
+                _uiState.update { it.copy(authError = mapEmailAuthError(err)) }
+            } finally {
+                if (!completed) {
+                    _uiState.update { it.copy(authLoading = false, authStep = "") }
+                }
+            }
+        }
+    }
+
+    fun resendVerificationEmail() {
+        val user = auth.currentUser ?: return
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    authLoading = true,
+                    authStep = "جاري إعادة إرسال رابط التفعيل...",
+                    authError = null,
+                    authNotice = null
+                )
+            }
+            try {
+                withTimeout(15_000L) {
+                    user.sendEmailVerification().await()
+                }
+                _uiState.update {
+                    it.copy(authNotice = "تمت إعادة إرسال رابط التفعيل إلى ${user.email ?: "بريدك"}.")
+                }
+            } catch (cancel: CancellationException) {
+                if (cancel is TimeoutCancellationException) {
+                    _uiState.update { it.copy(authError = "تعذر إرسال الرابط بسبب بطء الاتصال.") }
+                } else {
+                    throw cancel
+                }
+            } catch (err: Exception) {
+                _uiState.update { it.copy(authError = mapEmailAuthError(err)) }
+            } finally {
+                _uiState.update { it.copy(authLoading = false, authStep = "") }
+            }
+        }
+    }
+
+    fun cancelPendingVerification() {
+        auth.signOut()
+        _uiState.update {
+            it.copy(
+                pendingVerificationEmail = null,
+                authError = null,
+                authNotice = null,
+                authStep = "",
+                authLoading = false
+            )
+        }
+    }
+
+    fun sendPasswordReset(email: String) {
+        val cleanEmail = email.trim()
+        if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+            _uiState.update { it.copy(authError = "اكتب بريدك الإلكتروني أولاً ثم اضغط «نسيت كلمة المرور؟».", authNotice = null) }
+            return
+        }
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    authLoading = true,
+                    authStep = "جاري إرسال رابط استعادة كلمة المرور...",
+                    authError = null,
+                    authNotice = null
+                )
+            }
+            try {
+                withTimeout(15_000L) {
+                    auth.sendPasswordResetEmail(cleanEmail).await()
+                }
+                _uiState.update {
+                    it.copy(authNotice = "تم إرسال رابط تغيير كلمة المرور إلى $cleanEmail.")
+                }
+            } catch (cancel: CancellationException) {
+                if (cancel is TimeoutCancellationException) {
+                    _uiState.update { it.copy(authError = "استغرق الإرسال وقتاً طويلاً. جرّب مرة أخرى.") }
+                } else {
+                    throw cancel
+                }
+            } catch (err: Exception) {
+                _uiState.update { it.copy(authError = mapEmailAuthError(err)) }
+            } finally {
+                _uiState.update { it.copy(authLoading = false, authStep = "") }
+            }
+        }
+    }
+
+    private fun mapEmailAuthError(err: Exception): String {
+        val code = (err as? FirebaseAuthException)?.errorCode.orEmpty()
+        val msg = err.localizedMessage.orEmpty()
+        return when {
+            code == "ERROR_OPERATION_NOT_ALLOWED" ||
+                msg.contains("PASSWORD_LOGIN_DISABLED", ignoreCase = true) ||
+                msg.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ->
+                "تسجيل الدخول بالبريد الإلكتروني غير مفعّل بعد في Firebase. فعّل خيار Email/Password في Authentication ثم أعد المحاولة."
+            code == "ERROR_INVALID_EMAIL" ->
+                "صيغة البريد الإلكتروني غير صحيحة."
+            code == "ERROR_WRONG_PASSWORD" ||
+                code == "ERROR_INVALID_CREDENTIAL" ||
+                msg.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) ->
+                "البريد الإلكتروني أو كلمة المرور غير صحيحة."
+            code == "ERROR_USER_NOT_FOUND" ->
+                "لا يوجد حساب مسجّل بهذا البريد. اختر «حساب جديد» لإنشاء حساب."
+            code == "ERROR_EMAIL_ALREADY_IN_USE" ->
+                "هذا البريد مسجّل مسبقاً. اختر «تسجيل الدخول» وأدخل كلمة المرور."
+            code == "ERROR_WEAK_PASSWORD" ->
+                "كلمة المرور ضعيفة، استخدم 6 أحرف على الأقل."
+            code == "ERROR_TOO_MANY_REQUESTS" ->
+                "محاولات كثيرة متتالية، انتظر لحظة ثم أعد المحاولة."
+            err is FirebaseNetworkException ||
+                msg.contains("network", ignoreCase = true) ||
+                msg.contains("resolve host", ignoreCase = true) ->
+                "تعذر الاتصال بخادم التسجيل. تحقق من الإنترنت وأعد المحاولة."
+            msg.isNotBlank() ->
+                "تعذر تسجيل الدخول: $msg"
+            else ->
+                "تعذر إتمام العملية عبر البريد الإلكتروني."
+        }
     }
 
     @Suppress("DEPRECATION")

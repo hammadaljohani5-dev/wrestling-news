@@ -41,7 +41,7 @@ fun WrestlingBrandMark(
     ) {
         Image(
             painter = painterResource(id = R.drawable.app_brand_icon),
-            contentDescription = "Wrestling News",
+            contentDescription = "Saudi Wrestling News",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()

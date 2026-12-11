@@ -193,7 +193,7 @@ private fun WrestlingNewsNativeApp(
                     uid = post.authorId,
                     displayName = post.authorName,
                     handle = post.authorHandle,
-                    bio = "عضو في مجتمع Wrestling News",
+                    bio = "عضو في مجتمع Saudi Wrestling News",
                     avatarUrl = post.authorAvatar,
                     favoritePromotion = "WWE",
                     isVerified = post.authorVerified,
@@ -230,13 +230,13 @@ private fun WrestlingNewsNativeApp(
                             Text(
                                 text = buildAnnotatedString {
                                     withStyle(SpanStyle(color = MaterialTheme.colorScheme.onBackground)) {
-                                        append("Wrestling ")
+                                        append("Saudi Wrestling ")
                                     }
                                     withStyle(SpanStyle(color = CrimsonBright)) {
                                         append("News")
                                     }
                                 },
-                                fontSize = 18.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -751,9 +751,17 @@ private fun WrestlingNewsNativeApp(
             loading = state.authLoading,
             authStep = state.authStep,
             authError = state.authError,
+            authNotice = state.authNotice,
+            pendingVerificationEmail = state.pendingVerificationEmail,
             appSha1 = state.appSha1,
             appSha256 = state.appSha256,
             onDismiss = viewModel::closeAuthDialog,
+            onEmailSignIn = viewModel::signInWithEmail,
+            onEmailSignUp = viewModel::signUpWithEmail,
+            onForgotPassword = viewModel::sendPasswordReset,
+            onVerifyEmailContinue = viewModel::verifyEmailAndContinue,
+            onResendVerification = viewModel::resendVerificationEmail,
+            onCancelVerification = viewModel::cancelPendingVerification,
             onGoogleSignIn = {
                 viewModel.signInWithGoogleSmart(activityContext)
             }

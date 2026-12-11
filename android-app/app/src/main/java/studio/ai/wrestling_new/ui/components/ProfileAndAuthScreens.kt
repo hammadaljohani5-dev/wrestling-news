@@ -14,21 +14,32 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +69,10 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +87,7 @@ import studio.ai.wrestling_new.data.WrestlingLimits
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
 import studio.ai.wrestling_new.ui.theme.CrimsonAccent
 import studio.ai.wrestling_new.ui.theme.CrimsonBright
+import studio.ai.wrestling_new.ui.theme.EmeraldAction
 
 @Composable
 fun ProfileScreen(
@@ -464,34 +480,60 @@ fun AuthPromptDialog(
     loading: Boolean,
     authStep: String,
     authError: String?,
+    authNotice: String? = null,
+    pendingVerificationEmail: String? = null,
     appSha1: String = "",
     appSha256: String = "",
     onDismiss: () -> Unit,
+    onEmailSignIn: (email: String, password: String) -> Unit,
+    onEmailSignUp: (displayName: String, email: String, password: String) -> Unit,
+    onForgotPassword: (email: String) -> Unit,
+    onVerifyEmailContinue: () -> Unit,
+    onResendVerification: () -> Unit,
+    onCancelVerification: () -> Unit,
     onGoogleSignIn: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
     var copiedLabel by remember(authError) { mutableStateOf<String?>(null) }
+    var isRegisterMode by remember { mutableStateOf(false) }
+    var displayName by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
     val showCertHelper = !authError.isNullOrBlank() && (
         authError.contains("SHA-1", ignoreCase = true) ||
             authError.contains("certificate hash", ignoreCase = true) ||
             authError.contains("INVALID_CERT_HASH", ignoreCase = true)
+        )
+    val showEmailProviderHelper = !authError.isNullOrBlank() && (
+        authError.contains("Email/Password", ignoreCase = true) ||
+            authError.contains("غير مفعّل بعد في Firebase", ignoreCase = true)
         )
 
     Dialog(
         onDismissRequest = { if (!loading) onDismiss() },
         properties = DialogProperties(
             dismissOnBackPress = !loading,
-            dismissOnClickOutside = !loading
+            dismissOnClickOutside = !loading,
+            usePlatformDefaultWidth = false
         )
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 12.dp)
+                .imePadding()
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -507,6 +549,7 @@ fun AuthPromptDialog(
                 ) {
                     IconButton(
                         onClick = onDismiss,
+                        enabled = !loading,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .size(34.dp)
@@ -523,13 +566,13 @@ fun AuthPromptDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp)
+                            .padding(top = 8.dp)
                     ) {
-                        WrestlingBrandMark(size = 54.dp)
-                        Spacer(Modifier.height(14.dp))
+                        WrestlingBrandMark(size = 52.dp)
+                        Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Wrestling News",
-                            fontSize = 24.sp,
+                            text = "Saudi Wrestling News",
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center
@@ -541,65 +584,339 @@ fun AuthPromptDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 20.dp)
+                        .padding(horizontal = 18.dp)
+                        .padding(bottom = 18.dp)
                 ) {
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        text = "انضم إلى مجتمع المصارعة لنشر الأخبار، رفع اللقطات، والتفاعل المباشر مع الجماهير.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(Modifier.height(20.dp))
-
-                    Button(
-                        onClick = onGoogleSignIn,
-                        enabled = !loading,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF18181B),
-                            disabledContainerColor = Color.White.copy(alpha = 0.88f),
-                            disabledContentColor = Color(0xFF18181B)
-                        ),
-                        border = BorderStroke(1.dp, Color(0xFFE4E4E7)),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    ) {
-                        if (loading) {
-                            CircularProgressIndicator(
-                                color = CrimsonAccent,
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
+                    if (!pendingVerificationEmail.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldAction.copy(alpha = 0.14f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MarkEmailRead,
+                                contentDescription = null,
+                                tint = EmeraldAction,
+                                modifier = Modifier.size(24.dp)
                             )
-                        } else {
-                            GoogleGLogo(size = 20.dp)
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = if (loading) "جاري تسجيل الدخول..." else "المتابعة عبر حساب Google",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    if (loading) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = authStep.ifBlank { "جاري الاتصال بحساب Google..." },
+                            text = "تفعيل البريد الإلكتروني",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "أرسلنا رابط التفعيل إلى $pendingVerificationEmail. افتح بريدك (أو مجلد الرسائل غير المرغوب فيها Spam) واضغط الرابط، ثم اضغط زر الدخول بالأسفل.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = onVerifyEmailContinue,
+                            enabled = !loading,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CrimsonAccent,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            if (loading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = if (loading) "جاري التحقق..." else "تحققت من بريدي — دخول الآن",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onResendVerification,
+                            enabled = !loading,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("إعادة إرسال رابط التفعيل", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        TextButton(
+                            onClick = onCancelVerification,
+                            enabled = !loading
+                        ) {
+                            Text(
+                                text = "استخدام بريد أو حساب آخر",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "سجّل دخولك لنشر الأخبار، رفع اللقطات، والتفاعل مع الجماهير.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(Modifier.height(14.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(4.dp)
+                            ) {
+                                listOf(false to "تسجيل الدخول", true to "حساب جديد").forEach { (registerTab, label) ->
+                                    val active = isRegisterMode == registerTab
+                                    Surface(
+                                        onClick = { if (!loading) isRegisterMode = registerTab },
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = if (active) CrimsonAccent else Color.Transparent,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        if (isRegisterMode) {
+                            OutlinedTextField(
+                                value = displayName,
+                                onValueChange = { displayName = it },
+                                enabled = !loading,
+                                label = { Text("الاسم") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
+
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it },
+                            enabled = !loading,
+                            label = { Text("البريد الإلكتروني") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            enabled = !loading,
+                            label = { Text("كلمة المرور") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (showPassword) "إخفاء" else "إظهار",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (!loading) {
+                                        if (isRegisterMode) {
+                                            onEmailSignUp(displayName, email, password)
+                                        } else {
+                                            onEmailSignIn(email, password)
+                                        }
+                                    }
+                                }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (!isRegisterMode) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(
+                                    onClick = { onForgotPassword(email) },
+                                    enabled = !loading,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                    modifier = Modifier.align(Alignment.CenterStart)
+                                ) {
+                                    Text(
+                                        text = "نسيت كلمة المرور؟",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.height(12.dp))
+                        }
+
+                        Button(
+                            onClick = {
+                                if (isRegisterMode) {
+                                    onEmailSignUp(displayName, email, password)
+                                } else {
+                                    onEmailSignIn(email, password)
+                                }
+                            },
+                            enabled = !loading,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CrimsonAccent,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            if (loading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = when {
+                                    loading -> "جاري المتابعة..."
+                                    isRegisterMode -> "إنشاء حساب بالبريد الإلكتروني"
+                                    else -> "دخول بالبريد الإلكتروني"
+                                },
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "أو",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Button(
+                            onClick = onGoogleSignIn,
+                            enabled = !loading,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color(0xFF18181B),
+                                disabledContainerColor = Color.White.copy(alpha = 0.88f),
+                                disabledContentColor = Color(0xFF18181B)
+                            ),
+                            border = BorderStroke(1.dp, Color(0xFFE4E4E7)),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                        ) {
+                            GoogleGLogo(size = 18.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "المتابعة عبر حساب Google",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (loading && authStep.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = authStep,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
                     }
 
+                    if (!authNotice.isNullOrBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(EmeraldAction.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .border(1.dp, EmeraldAction.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = authNotice,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldAction
+                            )
+                        }
+                    }
+
                     if (!authError.isNullOrBlank()) {
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(12.dp))
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
@@ -613,6 +930,24 @@ fun AuthPromptDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = CrimsonBright
                             )
+                            if (showEmailProviderHelper) {
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            uriHandler.openUri("https://console.firebase.google.com/project/${BuildConfig.FIREBASE_PROJECT_ID}/authentication/providers")
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "فتح إعدادات Firebase لتفعيل البريد الإلكتروني",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CrimsonBright
+                                    )
+                                }
+                            }
                             if (showCertHelper && appSha1.isNotBlank()) {
                                 HorizontalDivider(color = CrimsonAccent.copy(alpha = 0.25f))
                                 Text(
@@ -678,7 +1013,7 @@ fun AuthPromptDialog(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         text = "v${BuildConfig.VERSION_NAME}",
                         fontSize = 10.sp,

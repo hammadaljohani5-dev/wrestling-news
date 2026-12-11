@@ -94,7 +94,7 @@ jobs:
           echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           {
-            echo "### Wrestling News Android APK"
+            echo "### Saudi Wrestling News Android APK"
             echo "- Package ID: \`studio.ai.wrestling_new\`"
             echo "- SHA-1: \`$SHA1\`"
             echo "- SHA-256: \`$SHA256\`"
@@ -111,12 +111,12 @@ jobs:
         continue-on-error: true
         with:
           tag_name: latest-apk
-          name: Wrestling News Android (Build #${{ github.run_number }})
+          name: Saudi Wrestling News Android (Build #${{ github.run_number }})
           prerelease: false
           overwrite_files: true
           make_latest: true
           body: |
-            Wrestling News Native Android APK (`studio.ai.wrestling_new`) — Build #${{ github.run_number }}
+            Saudi Wrestling News Native Android APK (`studio.ai.wrestling_new`) — Build #${{ github.run_number }}
             - SHA-1: `${{ steps.apk_info.outputs.sha1 }}`
             - SHA-256: `${{ steps.apk_info.outputs.sha256 }}`
           files: WrestlingNews.apk
