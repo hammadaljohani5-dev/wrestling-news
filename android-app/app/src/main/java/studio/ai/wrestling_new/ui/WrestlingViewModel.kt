@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.net.UnknownHostException
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import studio.ai.wrestling_new.BuildConfig
@@ -125,7 +127,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     private suspend fun syncSignedInUser(user: FirebaseUser) {
         _uiState.update { it.copy(authStep = "جاري تجهيز ملفك الشخصي...") }
         try {
-            withTimeout(15_000L) {
+            withTimeout(30_000L) {
                 coroutineScope {
                     val accountDeferred = async { repository.ensureUserAccount(user) }
                     val interactionsDeferred = async {
@@ -179,6 +181,15 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         auth.addAuthStateListener(authListener)
+        auth.pendingAuthResult?.addOnSuccessListener { result ->
+            val recoveredUser = result?.user ?: auth.currentUser
+            if (recoveredUser != null && _uiState.value.currentProfile?.uid != recoveredUser.uid) {
+                accountSyncJob?.cancel()
+                accountSyncJob = viewModelScope.launch {
+                    syncSignedInUser(recoveredUser)
+                }
+            }
+        }
         subscribeToPosts()
         refreshProfiles()
     }
@@ -193,6 +204,23 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         postsJob?.cancel()
         postsJob = viewModelScope.launch {
             repository.observePublicPosts()
+                .retryWhen { err, _ ->
+                    val friendly = if (err is UnknownHostException ||
+                        err.message?.contains("Unable to resolve host", ignoreCase = true) == true
+                    ) {
+                        "تعذر الوصول للخادم على هذه الشبكة. جرّب التبديل إلى بيانات الجوال أو إيقاف DNS الخاص."
+                    } else {
+                        err.message ?: "تعذر تحميل أخبار المصارعة."
+                    }
+                    _uiState.update {
+                        it.copy(
+                            postsLoading = false,
+                            bannerMessage = friendly
+                        )
+                    }
+                    delay(10_000L)
+                    true
+                }
                 .catch { err ->
                     _uiState.update {
                         it.copy(
@@ -209,6 +237,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                         state.copy(
                             posts = items,
                             postsLoading = false,
+                            bannerMessage = if (state.bannerMessage?.contains("الشبكة") == true) null else state.bannerMessage,
                             activeCommentPost = updatedCommentPost
                         )
                     }
@@ -427,15 +456,14 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 }
 
                 val provider = OAuthProvider.newBuilder("google.com")
+                    .setScopes(listOf("email", "profile"))
                     .addCustomParameter("prompt", "select_account")
                     .build()
-                val pending = auth.pendingAuthResult
-                val authResult = if (pending != null) {
-                    withTimeout(20_000L) { pending.await() }
-                } else {
-                    withTimeout(90_000L) {
-                        auth.startActivityForSignInWithProvider(activity, provider).await()
-                    }
+                val pendingResult = runCatching {
+                    auth.pendingAuthResult?.let { withTimeout(8_000L) { it.await() } }
+                }.getOrNull()
+                val authResult = pendingResult ?: withTimeout(90_000L) {
+                    auth.startActivityForSignInWithProvider(activity, provider).await()
                 }
                 val signedInUser = authResult.user ?: auth.currentUser
                 if (signedInUser != null) {
@@ -456,11 +484,12 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 val friendly = when {
                     raw.contains("canceled", ignoreCase = true) ||
                         raw.contains("cancelled", ignoreCase = true) ->
-                        "تم إلغاء تسجيل الدخول عبر حساب Google."
+                        "لم يكتمل تسجيل الدخول عبر المتصفح. إذا ظهرت صفحة خطأ في المتصفح جرّب بيانات الجوال (4G/5G) أو إيقاف DNS الخاص ثم أعد المحاولة."
                     raw.contains("headful", ignoreCase = true) ->
                         "نافذة تسجيل الدخول مفتوحة بالفعل، أكمل تسجيل الدخول أو أعد المحاولة بعد لحظة."
-                    raw.contains("network", ignoreCase = true) ->
-                        "تعذر الاتصال بالإنترنت. تحقق من الشبكة وجرّب مرة أخرى."
+                    raw.contains("network", ignoreCase = true) ||
+                        raw.contains("resolve host", ignoreCase = true) ->
+                        "تعذر الاتصال بخادم المصادقة من هذه الشبكة. جرّب التبديل إلى بيانات الجوال (4G/5G) أو إيقاف DNS الخاص."
                     else ->
                         "تعذر تسجيل الدخول: ${raw.ifBlank { err.javaClass.simpleName }}"
                 }

@@ -10,12 +10,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val ObsidianBg = Color(0xFF0A0B0E)
-val ObsidianSurface = Color(0xFF12141A)
-val ObsidianBorder = Color(0xFF27272A)
-val LightBg = Color(0xFFFAFAFA)
+val ObsidianBg = Color(0xFF090A0F)
+val ObsidianSurface = Color(0xFF12151C)
+val ObsidianBorder = Color(0xFF232733)
+val LightBg = Color(0xFFF8FAFC)
 val LightSurface = Color(0xFFFFFFFF)
-val LightBorder = Color(0xFFE4E4E7)
+val LightBorder = Color(0xFFE2E8F0)
 
 val CrimsonAccent = Color(0xFFDC2626)
 val CrimsonBright = Color(0xFFEF4444)
@@ -23,7 +23,7 @@ val ChampionshipGold = Color(0xFFF59E0B)
 val EmeraldAction = Color(0xFF10B981)
 val SkyReply = Color(0xFF0EA5E9)
 val MutedDarkText = Color(0xFFA1A1AA)
-val MutedLightText = Color(0xFF71717A)
+val MutedLightText = Color(0xFF64748B)
 
 private val DarkPalette = darkColorScheme(
     primary = CrimsonAccent,
@@ -34,7 +34,7 @@ private val DarkPalette = darkColorScheme(
     onBackground = Color(0xFFF4F4F5),
     surface = ObsidianSurface,
     onSurface = Color(0xFFF4F4F5),
-    surfaceVariant = Color(0xFF181B22),
+    surfaceVariant = Color(0xFF1A1E28),
     onSurfaceVariant = MutedDarkText,
     outline = ObsidianBorder
 )
@@ -45,10 +45,10 @@ private val LightPalette = lightColorScheme(
     secondary = ChampionshipGold,
     onSecondary = Color.Black,
     background = LightBg,
-    onBackground = Color(0xFF18181B),
+    onBackground = Color(0xFF0F172A),
     surface = LightSurface,
-    onSurface = Color(0xFF18181B),
-    surfaceVariant = Color(0xFFF4F4F5),
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFF1F5F9),
     onSurfaceVariant = MutedLightText,
     outline = LightBorder
 )
@@ -56,23 +56,23 @@ private val LightPalette = lightColorScheme(
 private val WrestlingTypography = Typography(
     titleLarge = TextStyle(
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp
+        fontSize = 21.sp,
+        lineHeight = 28.sp
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
-        lineHeight = 22.sp
+        lineHeight = 23.sp
     ),
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 22.sp
+        lineHeight = 24.sp
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 20.sp
+        lineHeight = 21.sp
     ),
     labelMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,

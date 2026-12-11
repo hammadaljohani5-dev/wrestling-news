@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,10 +67,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -312,19 +317,27 @@ private fun WrestlingNewsNativeApp(
                             val tint = if (selected) CrimsonBright else MaterialTheme.colorScheme.onSurfaceVariant
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
+                                verticalArrangement = Arrangement.Top,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(56.dp)
+                                    .height(58.dp)
                                     .clickable { viewModel.setNavTab(tab) }
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(24.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                                        .background(if (selected) CrimsonAccent else Color.Transparent)
+                                )
+                                Spacer(Modifier.height(7.dp))
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = tab.label,
                                     tint = tint,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
-                                Spacer(Modifier.height(2.dp))
+                                Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = tab.label,
                                     fontSize = 10.sp,
@@ -527,17 +540,12 @@ private fun WrestlingNewsNativeApp(
 
                 when {
                     state.postsLoading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                        LazyColumn(
+                            contentPadding = PaddingValues(vertical = 10.dp),
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(color = CrimsonAccent)
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = "جاري تحميل أخبار الحلبة...",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            items(3) {
+                                FeedSkeletonCard()
                             }
                         }
                     }
@@ -552,7 +560,8 @@ private fun WrestlingNewsNativeApp(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = "سجّل دخولك لحفظ أخبار ولقطات المصارعة والعودة إليها لاحقاً.",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Button(
@@ -567,8 +576,17 @@ private fun WrestlingNewsNativeApp(
                     }
 
                     else -> {
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                             if (state.navTab == NavTab.HOME) {
+                                item(key = "arena_hero_banner") {
+                                    ArenaHeroSpotlightCard(
+                                        postsCount = state.posts.size,
+                                        onCompose = { viewModel.openCompose(false) }
+                                    )
+                                }
                                 item(key = "inline_composer") {
                                     InlineQuickComposerCard(
                                         profile = state.currentProfile,
@@ -751,19 +769,23 @@ private fun PromotionFilterBar(
     onSelect: (PromotionFilter) -> Unit
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
         PromotionFilter.entries.forEach { promo ->
             val active = selected == promo
             Surface(
                 onClick = { onSelect(promo) },
-                shape = RoundedCornerShape(8.dp),
-                color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (active) CrimsonAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
+                ),
                 tonalElevation = 0.dp
             ) {
                 Text(
@@ -772,7 +794,136 @@ private fun PromotionFilterBar(
                     fontWeight = FontWeight.Bold,
                     color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArenaHeroSpotlightCard(
+    postsCount: Int,
+    onCompose: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .height(126.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Image(
+                painter = painterResource(id = R.drawable.arena_hero_banner),
+                contentDescription = "حلبة المصارعة",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xEE090A0F),
+                                Color(0xC8090A0F),
+                                Color(0x55DC2626)
+                            )
+                        )
+                    )
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "حلبة الأخبار المباشرة",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "أخبار WWE · AEW · NXT · لقطات الجماهير (${postsCount})",
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Surface(
+                    onClick = onCompose,
+                    shape = RoundedCornerShape(10.dp),
+                    color = CrimsonAccent
+                ) {
+                    Text(
+                        text = "نشر خبر",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedSkeletonCard() {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.5f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 )
             }
         }
@@ -784,22 +935,25 @@ private fun InlineQuickComposerCard(
     profile: PublicProfile?,
     onOpenCompose: (clipMode: Boolean) -> Unit
 ) {
-    Column(
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
             .clickable { onOpenCompose(false) }
     ) {
         Row(
             verticalAlignment = Alignment.Top,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 14.dp, vertical = 14.dp)
         ) {
             UserAvatar(
                 avatarUrl = profile?.avatarUrl.orEmpty(),
                 displayName = profile?.displayName ?: "W",
-                sizeDp = 40
+                sizeDp = 42
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -811,10 +965,10 @@ private fun InlineQuickComposerCard(
                     },
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    modifier = Modifier.padding(vertical = 6.dp)
                 )
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
                 Row(
@@ -869,7 +1023,7 @@ private fun InlineQuickComposerCard(
 
                     Surface(
                         onClick = { onOpenCompose(false) },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = CrimsonAccent
                     ) {
                         Text(
@@ -877,13 +1031,12 @@ private fun InlineQuickComposerCard(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp)
                         )
                     }
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     }
 }
 

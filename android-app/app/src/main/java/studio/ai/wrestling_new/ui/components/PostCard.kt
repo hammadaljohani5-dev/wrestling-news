@@ -1,7 +1,9 @@
 package studio.ai.wrestling_new.ui.components
 
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,10 +32,10 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -71,22 +73,21 @@ fun UserAvatar(
     val initial = remember(displayName) {
         displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "W"
     }
+    val ringModifier = modifier
+        .size(sizeDp.dp)
+        .clip(CircleShape)
+        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f), CircleShape)
+
     if (resolved.isNotBlank()) {
         AsyncImage(
             model = resolved,
             contentDescription = displayName,
             contentScale = ContentScale.Crop,
-            modifier = modifier
-                .size(sizeDp.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+            modifier = ringModifier.background(MaterialTheme.colorScheme.surfaceVariant)
         )
     } else {
         Box(
-            modifier = modifier
-                .size(sizeDp.dp)
-                .clip(CircleShape)
-                .background(CrimsonAccent),
+            modifier = ringModifier.background(CrimsonAccent),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -124,20 +125,26 @@ fun PostCard(
     val categoryLabel = remember(post.category) { PostCategory.fromWire(post.category).label }
     val timeLabel = remember(post.createdAt) { formatRelativeTimeAr(post.createdAt) }
 
-    Column(
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (post.isPinned) ChampionshipGold.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
+        ),
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 12.dp, vertical = 5.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 14.dp, vertical = 14.dp)
         ) {
             if (post.isPinned) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 8.dp, start = 52.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PushPin,
@@ -161,7 +168,7 @@ fun PostCard(
                 UserAvatar(
                     avatarUrl = post.authorAvatar,
                     displayName = post.authorName,
-                    sizeDp = 40,
+                    sizeDp = 42,
                     modifier = Modifier.clickable { onSelectAuthor(post.authorId) }
                 )
 
@@ -173,11 +180,7 @@ fun PostCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.clickable { onSelectAuthor(post.authorId) }
@@ -186,7 +189,7 @@ fun PostCard(
                                     text = post.authorName.ifBlank { "مشجع مصارعة" },
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -200,43 +203,48 @@ fun PostCard(
                                     )
                                 }
                             }
-                            Text(
-                                text = "@${post.authorHandle}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = "·",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                            Text(
-                                text = post.promotion,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = CrimsonBright
-                            )
-                            Text(
-                                text = "·",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                            Text(
-                                text = categoryLabel,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "·",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                            Text(
-                                text = timeLabel,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "@${post.authorHandle}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "·",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                                Text(
+                                    text = post.promotion,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = CrimsonBright
+                                )
+                                Text(
+                                    text = "·",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                                Text(
+                                    text = categoryLabel,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "·",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                                Text(
+                                    text = timeLabel,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         if (isAdmin || canDelete) {
@@ -275,7 +283,7 @@ fun PostCard(
                         }
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
 
                     val annotated = remember(post.content) {
                         buildAnnotatedString {
@@ -292,7 +300,7 @@ fun PostCard(
                                 addStyle(
                                     style = SpanStyle(
                                         color = CrimsonBright,
-                                        fontWeight = FontWeight.Medium
+                                        fontWeight = FontWeight.SemiBold
                                     ),
                                     start = match.range.first,
                                     end = match.range.last + 1
@@ -304,9 +312,9 @@ fun PostCard(
                     ClickableText(
                         text = annotated,
                         style = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontSize = 15.sp,
-                            lineHeight = 24.sp
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.5.sp,
+                            lineHeight = 25.sp
                         ),
                         onClick = { offset ->
                             annotated.getStringAnnotations("HASHTAG", offset, offset)
@@ -335,6 +343,7 @@ fun PostCard(
                             icon = Icons.Outlined.ChatBubbleOutline,
                             count = post.commentsCount,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            activeBg = null,
                             contentDescription = "التعليقات",
                             onClick = { onOpenComments(post) }
                         )
@@ -342,6 +351,7 @@ fun PostCard(
                             icon = Icons.Filled.Repeat,
                             count = post.repostsCount,
                             tint = if (isReposted) EmeraldAction else MaterialTheme.colorScheme.onSurfaceVariant,
+                            activeBg = if (isReposted) EmeraldAction.copy(alpha = 0.12f) else null,
                             contentDescription = "إعادة نشر",
                             onClick = { onRepost(post) }
                         )
@@ -349,12 +359,19 @@ fun PostCard(
                             icon = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             count = post.likesCount,
                             tint = if (isLiked) CrimsonBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                            activeBg = if (isLiked) CrimsonBright.copy(alpha = 0.12f) else null,
                             contentDescription = "إعجاب",
                             onClick = { onLike(post) }
                         )
                         IconButton(
                             onClick = { onBookmark(post) },
-                            modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(
+                                    if (isBookmarked) Modifier.background(ChampionshipGold.copy(alpha = 0.12f))
+                                    else Modifier
+                                )
                         ) {
                             Icon(
                                 imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -387,7 +404,6 @@ fun PostCard(
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     }
 }
 
@@ -396,6 +412,7 @@ private fun ActionCounterButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     count: Long,
     tint: Color,
+    activeBg: Color?,
     contentDescription: String,
     onClick: () -> Unit
 ) {
@@ -403,9 +420,10 @@ private fun ActionCounterButton(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (activeBg != null) Modifier.background(activeBg) else Modifier)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Icon(
             imageVector = icon,

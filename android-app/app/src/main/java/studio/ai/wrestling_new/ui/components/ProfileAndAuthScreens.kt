@@ -465,24 +465,30 @@ fun AuthPromptDialog(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.End,
-                    modifier = Modifier.fillMaxWidth()
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    CrimsonAccent.copy(alpha = 0.22f),
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
+                        .padding(top = 14.dp, start = 16.dp, end = 16.dp, bottom = 6.dp)
                 ) {
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -491,97 +497,110 @@ fun AuthPromptDialog(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                    ) {
+                        WrestlingBrandMark(size = 54.dp)
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Wrestling News",
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
 
-                WrestlingBrandMark(size = 48.dp)
-
-                Spacer(Modifier.height(14.dp))
-
-                Text(
-                    text = "Wrestling News",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    text = "انضم إلى مجتمع المصارعة لنشر الأخبار، رفع اللقطات، والتفاعل المباشر مع الجماهير.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(20.dp))
-
-                Button(
-                    onClick = onGoogleSignIn,
-                    enabled = !loading,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF18181B),
-                        disabledContainerColor = Color.White.copy(alpha = 0.88f),
-                        disabledContentColor = Color(0xFF18181B)
-                    ),
-                    border = BorderStroke(1.dp, Color(0xFFE4E4E7)),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 20.dp)
                 ) {
-                    if (loading) {
-                        CircularProgressIndicator(
-                            color = CrimsonAccent,
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        GoogleGLogo(size = 20.dp)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = if (loading) "جاري تسجيل الدخول..." else "المتابعة عبر حساب Google",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                    Spacer(Modifier.height(6.dp))
 
-                if (loading) {
-                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = authStep.ifBlank { "جاري الاتصال بحساب Google..." },
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "انضم إلى مجتمع المصارعة لنشر الأخبار، رفع اللقطات، والتفاعل المباشر مع الجماهير.",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                }
 
-                if (!authError.isNullOrBlank()) {
-                    Spacer(Modifier.height(14.dp))
-                    Box(
+                    Spacer(Modifier.height(20.dp))
+
+                    Button(
+                        onClick = onGoogleSignIn,
+                        enabled = !loading,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = Color(0xFF18181B),
+                            disabledContainerColor = Color.White.copy(alpha = 0.88f),
+                            disabledContentColor = Color(0xFF18181B)
+                        ),
+                        border = BorderStroke(1.dp, Color(0xFFE4E4E7)),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(CrimsonAccent.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                            .border(1.dp, CrimsonAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .padding(12.dp)
+                            .height(50.dp)
                     ) {
+                        if (loading) {
+                            CircularProgressIndicator(
+                                color = CrimsonAccent,
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            GoogleGLogo(size = 20.dp)
+                        }
+                        Spacer(Modifier.width(10.dp))
                         Text(
-                            text = authError,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CrimsonBright
+                            text = if (loading) "جاري تسجيل الدخول..." else "المتابعة عبر حساب Google",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-                }
 
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                )
+                    if (loading) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = authStep.ifBlank { "جاري الاتصال بحساب Google..." },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    if (!authError.isNullOrBlank()) {
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(CrimsonAccent.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .border(1.dp, CrimsonAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = authError,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CrimsonBright
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    )
+                }
             }
         }
     }

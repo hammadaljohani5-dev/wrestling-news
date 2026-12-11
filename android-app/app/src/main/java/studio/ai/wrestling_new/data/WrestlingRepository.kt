@@ -17,6 +17,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
@@ -27,8 +28,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.WrestlingApplication
+import java.net.InetAddress
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class WrestlingRepository {
@@ -38,7 +42,73 @@ class WrestlingRepository {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
+    private val dohBootstrapClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .build()
+
+    private val resilientDns = object : Dns {
+        private val cache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+        private val ipLiteralRegex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+        override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.currentTimeMillis()
+            val cached = cache[hostname]
+            if (cached != null && cached.first > now && cached.second.isNotEmpty()) {
+                return cached.second
+            }
+
+            try {
+                val sys = Dns.SYSTEM.lookup(hostname)
+                if (sys.isNotEmpty()) {
+                    cache[hostname] = (now + 120_000L) to sys
+                    return sys
+                }
+            } catch (_: UnknownHostException) {
+                // Fall back to DNS-over-HTTPS using raw IP resolvers below.
+            }
+
+            val dohEndpoints = listOf(
+                "https://1.1.1.1/dns-query?name=${URLEncoder.encode(hostname, "UTF-8")}&type=A",
+                "https://8.8.8.8/resolve?name=${URLEncoder.encode(hostname, "UTF-8")}&type=A"
+            )
+            for (url in dohEndpoints) {
+                val resolved = runCatching { queryDohA(url) }.getOrNull()
+                if (!resolved.isNullOrEmpty()) {
+                    cache[hostname] = (now + 240_000L) to resolved
+                    return resolved
+                }
+            }
+
+            throw UnknownHostException("Unable to resolve host \"$hostname\"")
+        }
+
+        private fun queryDohA(url: String): List<InetAddress> {
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/dns-json")
+                .get()
+                .build()
+            dohBootstrapClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val raw = resp.body?.string().orEmpty()
+                val answers = JSONObject(raw).optJSONArray("Answer") ?: return emptyList()
+                val out = ArrayList<InetAddress>(answers.length())
+                for (i in 0 until answers.length()) {
+                    val item = answers.optJSONObject(i) ?: continue
+                    if (item.optInt("type") != 1) continue
+                    val ip = item.optString("data", "").trim()
+                    if (ipLiteralRegex.matches(ip)) {
+                        runCatching { InetAddress.getByName(ip) }.getOrNull()?.let { out.add(it) }
+                    }
+                }
+                return out
+            }
+        }
+    }
+
     private val httpClient = OkHttpClient.Builder()
+        .dns(resilientDns)
         .connectTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
