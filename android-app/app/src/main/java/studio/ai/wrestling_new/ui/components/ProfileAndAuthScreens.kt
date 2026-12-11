@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.R
 import studio.ai.wrestling_new.data.Post
@@ -477,7 +478,13 @@ fun AuthPromptDialog(
             authError.contains("INVALID_CERT_HASH", ignoreCase = true)
         )
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = { if (!loading) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = !loading,
+            dismissOnClickOutside = !loading
+        )
+    ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,

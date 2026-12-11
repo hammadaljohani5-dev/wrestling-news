@@ -46,9 +46,13 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,9 +77,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -199,7 +206,7 @@ private fun WrestlingNewsNativeApp(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Surface(
-                color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.98f),
                 tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
@@ -208,20 +215,29 @@ private fun WrestlingNewsNativeApp(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .height(58.dp)
                             .padding(horizontal = 16.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { viewModel.setNavTab(NavTab.HOME) }
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.setNavTab(NavTab.HOME) }
+                                .padding(vertical = 4.dp)
                         ) {
-                            WrestlingBrandMark(size = 28.dp)
-                            Spacer(Modifier.width(8.dp))
+                            WrestlingBrandMark(size = 30.dp)
+                            Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "Wrestling News",
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.onBackground)) {
+                                        append("Wrestling ")
+                                    }
+                                    withStyle(SpanStyle(color = CrimsonBright)) {
+                                        append("News")
+                                    }
+                                },
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onBackground,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -231,26 +247,38 @@ private fun WrestlingNewsNativeApp(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            IconButton(
+                            Surface(
                                 onClick = viewModel::toggleTheme,
-                                modifier = Modifier.size(38.dp)
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (state.isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                    contentDescription = "تبديل المظهر",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Icon(
+                                        imageVector = if (state.isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                        contentDescription = "تبديل المظهر",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                             if (state.currentProfile != null) {
-                                UserAvatar(
-                                    avatarUrl = state.currentProfile.avatarUrl,
-                                    displayName = state.currentProfile.displayName,
-                                    sizeDp = 32,
-                                    modifier = Modifier.clickable {
-                                        viewModel.openAuthorProfile(state.currentProfile.uid)
-                                    }
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .border(1.5.dp, CrimsonAccent.copy(alpha = 0.65f), CircleShape)
+                                        .padding(2.dp)
+                                        .clickable {
+                                            viewModel.openAuthorProfile(state.currentProfile.uid)
+                                        }
+                                ) {
+                                    UserAvatar(
+                                        avatarUrl = state.currentProfile.avatarUrl,
+                                        displayName = state.currentProfile.displayName,
+                                        sizeDp = 32
+                                    )
+                                }
                             } else {
                                 Button(
                                     onClick = viewModel::openAuthDialog,
@@ -258,9 +286,9 @@ private fun WrestlingNewsNativeApp(
                                         containerColor = CrimsonAccent,
                                         contentColor = Color.White
                                     ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(32.dp)
+                                    shape = RoundedCornerShape(18.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(36.dp)
                                 ) {
                                     Text(
                                         text = "دخول",
@@ -271,7 +299,7 @@ private fun WrestlingNewsNativeApp(
                             }
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.8f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 }
             }
         },
@@ -281,8 +309,8 @@ private fun WrestlingNewsNativeApp(
                     onClick = { viewModel.openCompose(clipMode = state.navTab == NavTab.CLIPS) },
                     containerColor = CrimsonAccent,
                     contentColor = Color.White,
-                    shape = CircleShape,
-                    modifier = Modifier.size(50.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.size(52.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Edit,
@@ -293,58 +321,75 @@ private fun WrestlingNewsNativeApp(
             }
         },
         bottomBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
-                tonalElevation = 0.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
+                                MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Column(modifier = Modifier.navigationBarsPadding()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
+                    shadowElevation = 12.dp,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(62.dp)
+                            .padding(horizontal = 6.dp)
                     ) {
                         val items = listOf(
-                            NavTab.HOME to Icons.Filled.Home,
-                            NavTab.EXPLORE to Icons.Filled.Explore,
-                            NavTab.CLIPS to Icons.Filled.VideoLibrary,
-                            NavTab.BOOKMARKS to Icons.Filled.Bookmark,
-                            NavTab.PROFILE to Icons.Filled.Person
+                            Triple(NavTab.HOME, Icons.Filled.Home, Icons.Outlined.Home),
+                            Triple(NavTab.EXPLORE, Icons.Filled.Explore, Icons.Outlined.Explore),
+                            Triple(NavTab.CLIPS, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
+                            Triple(NavTab.BOOKMARKS, Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
+                            Triple(NavTab.PROFILE, Icons.Filled.Person, Icons.Outlined.PersonOutline)
                         )
-                        items.forEach { (tab, icon) ->
+                        items.forEach { (tab, filledIcon, outlinedIcon) ->
                             val selected = state.navTab == tab
                             val tint = if (selected) CrimsonBright else MaterialTheme.colorScheme.onSurfaceVariant
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Top,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(58.dp)
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) CrimsonAccent.copy(alpha = 0.14f) else Color.Transparent)
                                     .clickable { viewModel.setNavTab(tab) }
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(24.dp)
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
-                                        .background(if (selected) CrimsonAccent else Color.Transparent)
-                                )
-                                Spacer(Modifier.height(7.dp))
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = tab.label,
-                                    tint = tint,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = tab.label,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = tint,
-                                    maxLines = 1
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) filledIcon else outlinedIcon,
+                                        contentDescription = tab.label,
+                                        tint = tint,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = tint,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -721,47 +766,47 @@ private fun FeedUnderlineTabs(
     selected: FeedFilterTab,
     onSelect: (FeedFilterTab) -> Unit
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            FeedFilterTab.entries.forEach { tab ->
-                val active = selected == tab
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(IntrinsicSize.Max)
-                        .clickable { onSelect(tab) }
-                        .padding(horizontal = 14.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.height(44.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(4.dp)
+            ) {
+                FeedFilterTab.entries.forEach { tab ->
+                    val active = selected == tab
+                    Surface(
+                        onClick = { onSelect(tab) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) CrimsonAccent else Color.Transparent,
+                        tonalElevation = 0.dp
                     ) {
                         Text(
                             text = tab.label,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                            color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(if (active) CrimsonAccent else Color.Transparent)
-                    )
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
     }
 }
 
@@ -771,32 +816,38 @@ private fun PromotionFilterBar(
     onSelect: (PromotionFilter) -> Unit
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .padding(horizontal = 14.dp, vertical = 2.dp)
     ) {
         PromotionFilter.entries.forEach { promo ->
             val active = selected == promo
-            Surface(
-                onClick = { onSelect(promo) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    if (active) CrimsonAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
-                ),
-                tonalElevation = 0.dp
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .width(IntrinsicSize.Max)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSelect(promo) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
                 Text(
                     text = promo.label,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                    color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .width(18.dp)
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (active) CrimsonAccent else Color.Transparent)
                 )
             }
         }

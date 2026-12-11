@@ -433,7 +433,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     authLoading = true,
-                    authStep = "جاري فتح اختيار حساب Google...",
+                    authStep = "جاري فتح صفحة تسجيل الدخول بحساب Google...",
                     authError = null,
                     bannerMessage = null
                 )
@@ -448,64 +448,78 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
 
-                // Step 1: Try native Android Credential Manager first (no browser redirect needed)
-                val credentialUser = tryCredentialManagerSignIn(activity)
-                if (credentialUser != null) {
+                // Step 1: Try Firebase Browser OAuth (GenericIdpActivity) first
+                val oauthResult = runCatching {
+                    val provider = OAuthProvider.newBuilder("google.com")
+                        .addCustomParameter("prompt", "select_account")
+                        .build()
+                    val pendingResult = runCatching {
+                        auth.pendingAuthResult?.let { withTimeout(6_000L) { it.await() } }
+                    }.getOrNull()
+                    pendingResult ?: withTimeout(90_000L) {
+                        auth.startActivityForSignInWithProvider(activity, provider).await()
+                    }
+                }
+
+                val oauthErr = oauthResult.exceptionOrNull()
+                if (oauthErr is CancellationException && oauthErr !is TimeoutCancellationException) {
+                    throw oauthErr
+                }
+
+                val oauthUser = oauthResult.getOrNull()?.user ?: auth.currentUser
+                if (oauthUser != null) {
                     accountSyncJob?.cancel()
-                    syncSignedInUser(credentialUser)
+                    syncSignedInUser(oauthUser)
                     completed = true
                     return@launch
                 }
 
-                // Step 2: Automatic fallback to Firebase Browser OAuth (GenericIdpActivity)
-                _uiState.update {
-                    it.copy(authStep = "جاري متابعة الدخول عبر صفحة Google...")
+                // Step 2: Rescue fallback via native Credential Manager (only if OAuth didn't succeed)
+                val rawOauth = oauthErr?.localizedMessage.orEmpty()
+                if (!rawOauth.contains("headful", ignoreCase = true)) {
+                    _uiState.update {
+                        it.copy(authStep = "جاري محاولة الدخول المباشر بحساب Google...")
+                    }
+                    val credentialUser = tryCredentialManagerSignIn(activity)
+                    if (credentialUser != null) {
+                        accountSyncJob?.cancel()
+                        syncSignedInUser(credentialUser)
+                        completed = true
+                        return@launch
+                    }
                 }
-                val provider = OAuthProvider.newBuilder("google.com")
-                    .addCustomParameter("prompt", "select_account")
-                    .build()
-                val pendingResult = runCatching {
-                    auth.pendingAuthResult?.let { withTimeout(6_000L) { it.await() } }
-                }.getOrNull()
-                val authResult = pendingResult ?: withTimeout(90_000L) {
-                    auth.startActivityForSignInWithProvider(activity, provider).await()
-                }
-                val signedInUser = authResult.user ?: auth.currentUser
-                if (signedInUser != null) {
-                    accountSyncJob?.cancel()
-                    syncSignedInUser(signedInUser)
-                    completed = true
+
+                if (oauthErr is TimeoutCancellationException) {
+                    _uiState.update {
+                        it.copy(authError = "انتهت مهلة تسجيل الدخول. تأكد من الإنترنت وجرّب مرة أخرى.")
+                    }
                 } else {
-                    _uiState.update { it.copy(authError = "تعذر إتمام المصادقة مع الحساب.") }
-                }
-            } catch (_: GetCredentialCancellationException) {
-                _uiState.update {
-                    it.copy(authError = "تم إلغاء اختيار حساب Google.")
-                }
-            } catch (_: TimeoutCancellationException) {
-                _uiState.update {
-                    it.copy(authError = "انتهت مهلة تسجيل الدخول. تأكد من الإنترنت وجرّب مرة أخرى.")
+                    val friendly = when {
+                        rawOauth.contains("certificate hash", ignoreCase = true) ||
+                            rawOauth.contains("INVALID_CERT_HASH", ignoreCase = true) ->
+                            "بصمة التطبيق (SHA-1) غير مسجّلة أو غير مطابقة في Firebase للتطبيق (studio.ai.wrestling_new). انسخ البصمة بالأسفل وأضفها في إعدادات التطبيق داخل Firebase ثم اضغط حفظ."
+                        rawOauth.contains("canceled", ignoreCase = true) ||
+                            rawOauth.contains("cancelled", ignoreCase = true) ->
+                            "لم يكتمل تسجيل الدخول عبر المتصفح. إذا ظهرت صفحة خطأ في المتصفح جرّب بيانات الجوال (4G/5G) أو إيقاف DNS الخاص ثم أعد المحاولة."
+                        rawOauth.contains("headful", ignoreCase = true) ->
+                            "نافذة تسجيل الدخول مفتوحة بالفعل، أكمل تسجيل الدخول أو أعد المحاولة بعد لحظة."
+                        rawOauth.contains("network", ignoreCase = true) ||
+                            rawOauth.contains("resolve host", ignoreCase = true) ->
+                            "تعذر الاتصال بخادم المصادقة من هذه الشبكة. جرّب التبديل إلى بيانات الجوال (4G/5G) أو إيقاف DNS الخاص."
+                        rawOauth.isNotBlank() ->
+                            "تعذر تسجيل الدخول: $rawOauth"
+                        else ->
+                            "تعذر إتمام تسجيل الدخول بحساب Google."
+                    }
+                    _uiState.update { it.copy(authError = friendly) }
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (err: Exception) {
                 val raw = err.localizedMessage.orEmpty()
-                val friendly = when {
-                    raw.contains("certificate hash", ignoreCase = true) ||
-                        raw.contains("INVALID_CERT_HASH", ignoreCase = true) ->
-                        "بصمة التطبيق (SHA-1) غير مسجّلة أو غير مطابقة في Firebase للتطبيق (studio.ai.wrestling_new). انسخ البصمة بالأسفل وأضفها في إعدادات التطبيق داخل Firebase ثم اضغط حفظ."
-                    raw.contains("canceled", ignoreCase = true) ||
-                        raw.contains("cancelled", ignoreCase = true) ->
-                        "لم يكتمل تسجيل الدخول عبر المتصفح. إذا ظهرت صفحة خطأ في المتصفح جرّب بيانات الجوال (4G/5G) أو إيقاف DNS الخاص ثم أعد المحاولة."
-                    raw.contains("headful", ignoreCase = true) ->
-                        "نافذة تسجيل الدخول مفتوحة بالفعل، أكمل تسجيل الدخول أو أعد المحاولة بعد لحظة."
-                    raw.contains("network", ignoreCase = true) ||
-                        raw.contains("resolve host", ignoreCase = true) ->
-                        "تعذر الاتصال بخادم المصادقة من هذه الشبكة. جرّب التبديل إلى بيانات الجوال (4G/5G) أو إيقاف DNS الخاص."
-                    else ->
-                        "تعذر تسجيل الدخول: ${raw.ifBlank { err.javaClass.simpleName }}"
+                _uiState.update {
+                    it.copy(authError = "تعذر تسجيل الدخول: ${raw.ifBlank { err.javaClass.simpleName }}")
                 }
-                _uiState.update { it.copy(authError = friendly) }
             } finally {
                 if (!completed) {
                     _uiState.update { it.copy(authLoading = false, authStep = "") }
@@ -560,10 +574,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 null
             }
-        } catch (cancel: GetCredentialCancellationException) {
-            throw cancel
         } catch (cancel: CancellationException) {
-            throw cancel
+            if (cancel is TimeoutCancellationException) null else throw cancel
         } catch (_: Exception) {
             null
         }
