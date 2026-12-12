@@ -2,9 +2,14 @@ package studio.ai.wrestling_new.data
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.util.Base64
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +36,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.WrestlingApplication
+import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URLEncoder
@@ -40,6 +46,8 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.min
 
 data class RestAuthSession(
     val uid: String,
@@ -49,6 +57,13 @@ data class RestAuthSession(
     val idToken: String,
     val refreshToken: String,
     val expiresAtMs: Long,
+    val emailVerified: Boolean
+)
+
+data class AccountSyncResult(
+    val profile: PublicProfile,
+    val isAdmin: Boolean,
+    val email: String,
     val emailVerified: Boolean
 )
 
@@ -85,19 +100,25 @@ class WrestlingRepository(private val appContext: Context) {
                 return cached.second
             }
 
-            // Query system DNS with a strict 1.5s cap and prefer IPv4 to avoid broken router IPv6 stalls.
-            val sysIpv4 = runCatching {
+            // Query system DNS with 1.5s cap: prefer IPv4 first, retain IPv6 fallback for IPv6-only networks.
+            val sysAll = runCatching {
                 val fut = dnsExecutor.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
-                fut.get(1500, TimeUnit.MILLISECONDS).filterIsInstance<Inet4Address>()
+                val rawList = fut.get(1500, TimeUnit.MILLISECONDS)
+                val v4 = rawList.filterIsInstance<Inet4Address>()
+                val v6 = rawList.filter { it !is Inet4Address }
+                v4 + v6
             }.getOrDefault(emptyList())
-            if (sysIpv4.isNotEmpty()) {
-                cache[hostname] = (now + 180_000L) to sysIpv4
-                return sysIpv4
+
+            if (sysAll.isNotEmpty()) {
+                cache[hostname] = (now + 180_000L) to sysAll
+                return sysAll
             }
 
+            val encoded = URLEncoder.encode(hostname, "UTF-8")
             val dohEndpoints = listOf(
-                "https://1.1.1.1/dns-query?name=${URLEncoder.encode(hostname, "UTF-8")}&type=A",
-                "https://8.8.8.8/resolve?name=${URLEncoder.encode(hostname, "UTF-8")}&type=A"
+                "https://1.1.1.1/dns-query?name=$encoded&type=A",
+                "https://8.8.8.8/resolve?name=$encoded&type=A",
+                "https://1.0.0.1/dns-query?name=$encoded&type=A"
             )
             for (url in dohEndpoints) {
                 val resolved = runCatching { queryDohA(url) }.getOrNull()
@@ -170,14 +191,14 @@ class WrestlingRepository(private val appContext: Context) {
                             .put("value", strVal("public"))
                     )
                 )
-                .put("limit", 60)
+                .put("limit", 80)
         )
         val docs = runQuery(parentDocPath = null, queryBody = queryObj, includeAuth = false)
         return docs.mapNotNull { docToPost(it) }
             .sortedWith(compareByDescending<Post> { it.isPinned }.thenBy { it.postId })
     }
 
-    suspend fun fetchPublicProfiles(limitCount: Long = 30): List<PublicProfile> {
+    suspend fun fetchPublicProfiles(limitCount: Long = 40): List<PublicProfile> {
         val queryObj = JSONObject().put(
             "structuredQuery",
             JSONObject()
@@ -196,6 +217,158 @@ class WrestlingRepository(private val appContext: Context) {
         )
         val docs = runQuery(parentDocPath = null, queryBody = queryObj, includeAuth = false)
         return docs.mapNotNull { docToProfile(it) }
+    }
+
+    suspend fun fetchPublicProfile(uid: String): PublicProfile? {
+        if (uid.isBlank()) return null
+        val token = optionalAuthToken()
+        return getDoc("publicProfiles/$uid", token)?.let { docToProfile(it) }
+    }
+
+    suspend fun fetchCommunities(): List<Community> {
+        val queryObj = JSONObject().put(
+            "structuredQuery",
+            JSONObject()
+                .put("from", JSONArray().put(JSONObject().put("collectionId", "communities")))
+                .put(
+                    "where",
+                    JSONObject().put(
+                        "fieldFilter",
+                        JSONObject()
+                            .put("field", JSONObject().put("fieldPath", "visibility"))
+                            .put("op", "EQUAL")
+                            .put("value", strVal("public"))
+                    )
+                )
+                .put("limit", 50)
+        )
+        val docs = runQuery(parentDocPath = null, queryBody = queryObj, includeAuth = false)
+        return docs.mapNotNull { docToCommunity(it) }
+            .sortedWith(compareByDescending<Community> { it.membersCount }.thenByDescending { it.postsCount })
+    }
+
+    suspend fun createCommunity(
+        profile: PublicProfile,
+        name: String,
+        description: String,
+        promotion: String,
+        accentColor: String
+    ): Community {
+        val cleanName = name.trim().take(WrestlingLimits.MAX_COMMUNITY_NAME)
+        require(cleanName.isNotEmpty()) { "يرجى كتابة اسم المجتمع." }
+        val cleanDesc = description.trim().take(WrestlingLimits.MAX_COMMUNITY_DESC)
+        val safePromo = if (promotion in listOf("WWE", "AEW", "NXT", "NJPW", "TNA", "عام")) promotion else "WWE"
+        val safeHex = if (WrestlingLimits.HEX_COLOR_REGEX.matches(accentColor.trim())) {
+            accentColor.trim().uppercase()
+        } else {
+            "#DC2626"
+        }
+        val token = requireAuthToken()
+        val communityId = generateReverseId()
+        val creatorName = profile.displayName.take(WrestlingLimits.MAX_DISPLAY_NAME).ifBlank { "عضو الحلبة" }
+
+        val communityFields = JSONObject()
+            .put("communityId", strVal(communityId))
+            .put("name", strVal(cleanName))
+            .put("description", strVal(cleanDesc))
+            .put("promotion", strVal(safePromo))
+            .put("accentColor", strVal(safeHex))
+            .put("bannerUrl", strVal(""))
+            .put("creatorId", strVal(profile.uid))
+            .put("creatorName", strVal(creatorName))
+            .put("visibility", strVal("public"))
+            .put("membersCount", intVal(1L))
+            .put("postsCount", intVal(0L))
+
+        val communityWrite = JSONObject()
+            .put("update", JSONObject().put("name", "$dbPath/communities/$communityId").put("fields", communityFields))
+            .put(
+                "updateTransforms",
+                JSONArray()
+                    .put(serverTimeTransform("createdAt"))
+                    .put(serverTimeTransform("updatedAt"))
+            )
+            .put("currentDocument", JSONObject().put("exists", false))
+
+        val membershipFields = JSONObject()
+            .put("userId", strVal(profile.uid))
+            .put("communityId", strVal(communityId))
+            .put("role", strVal("owner"))
+
+        val membershipWrite = JSONObject()
+            .put(
+                "update",
+                JSONObject()
+                    .put("name", "$dbPath/users/${profile.uid}/joinedCommunities/$communityId")
+                    .put("fields", membershipFields)
+            )
+            .put("updateTransforms", JSONArray().put(serverTimeTransform("createdAt")))
+            .put("currentDocument", JSONObject().put("exists", false))
+
+        commitWrites(listOf(communityWrite, membershipWrite), token)
+        return Community(
+            communityId = communityId,
+            name = cleanName,
+            description = cleanDesc,
+            promotion = safePromo,
+            accentColor = safeHex,
+            bannerUrl = "",
+            creatorId = profile.uid,
+            creatorName = creatorName,
+            visibility = "public",
+            membersCount = 1L,
+            postsCount = 0L
+        )
+    }
+
+    suspend fun toggleJoinCommunity(userId: String, communityId: String, currentlyJoined: Boolean) {
+        val token = requireAuthToken()
+        val membershipDoc = "users/$userId/joinedCommunities/$communityId"
+        val writes = if (currentlyJoined) {
+            listOf(
+                JSONObject().put("delete", "$dbPath/$membershipDoc"),
+                incrementTransformWrite("communities/$communityId", "membersCount", -1L)
+            )
+        } else {
+            val fields = JSONObject()
+                .put("userId", strVal(userId))
+                .put("communityId", strVal(communityId))
+                .put("role", strVal("member"))
+            listOf(
+                JSONObject()
+                    .put("update", JSONObject().put("name", "$dbPath/$membershipDoc").put("fields", fields))
+                    .put("updateTransforms", JSONArray().put(serverTimeTransform("createdAt")))
+                    .put("currentDocument", JSONObject().put("exists", false)),
+                incrementTransformWrite("communities/$communityId", "membersCount", 1L)
+            )
+        }
+        commitWrites(writes, token)
+    }
+
+    suspend fun publishStarterCommunities(profile: PublicProfile): List<Community> {
+        val existing = runCatching { fetchCommunities() }.getOrDefault(emptyList())
+        val existingNames = existing.map { it.name.trim() }.toSet()
+        val starters = listOf(
+            listOf("عشاق WWE العرب", "تغطية حصرية لعروض Raw وSmackDown والأحداث الشهرية الكبرى.", "WWE", "#DC2626"),
+            listOf("حلبة AEW والنجوم", "تحليلات Dynamite وCollision وأقوى المواجهات التنافسية.", "AEW", "#D97706"),
+            listOf("أرشيف اللقطات والأساطير", "مشاركة اللقطات التاريخية والنزالات الكلاسيكية التي لا تُنسى.", "عام", "#7C3AED"),
+            listOf("نادي السيناريوهات والتوقعات", "نقاشات الجماهير حول القصص والعداوات وتوقعات العروض القادمة.", "NXT", "#2563EB")
+        )
+        val created = mutableListOf<Community>()
+        for (item in starters) {
+            if (!existingNames.contains(item[0])) {
+                created.add(
+                    createCommunity(
+                        profile = profile,
+                        name = item[0],
+                        description = item[1],
+                        promotion = item[2],
+                        accentColor = item[3]
+                    )
+                )
+            }
+        }
+        return created
     }
 
     fun restoreAuthSession(): RestAuthSession? {
@@ -353,7 +526,7 @@ class WrestlingRepository(private val appContext: Context) {
         )
     }
 
-    suspend fun ensureUserAccount(user: FirebaseUser): Pair<PublicProfile, Boolean> {
+    suspend fun ensureUserAccount(user: FirebaseUser): AccountSyncResult {
         val token = user.getIdToken(false).await()?.token
             ?: throw IllegalStateException("تعذر الحصول على رمز المصادقة من Firebase.")
         return ensureUserAccountInternal(
@@ -366,7 +539,7 @@ class WrestlingRepository(private val appContext: Context) {
         )
     }
 
-    suspend fun ensureRestUserAccount(session: RestAuthSession): Pair<PublicProfile, Boolean> {
+    suspend fun ensureRestUserAccount(session: RestAuthSession): AccountSyncResult {
         val activeSession = refreshRestSessionIfNeeded(force = false) ?: session
         return ensureUserAccountInternal(
             uid = activeSession.uid,
@@ -385,7 +558,7 @@ class WrestlingRepository(private val appContext: Context) {
         photoUrl: String?,
         emailVerified: Boolean,
         token: String
-    ): Pair<PublicProfile, Boolean> = coroutineScope {
+    ): AccountSyncResult = coroutineScope {
         val isBootstrapAdmin = emailVerified &&
             email?.equals(WrestlingLimits.ADMIN_EMAIL, ignoreCase = true) == true
 
@@ -426,7 +599,12 @@ class WrestlingRepository(private val appContext: Context) {
         val existingProfile = existingProfileDoc?.let { docToProfile(it) }
         if (existingProfile != null) {
             createUserDeferred?.await()
-            return@coroutineScope existingProfile to isAdmin
+            return@coroutineScope AccountSyncResult(
+                profile = existingProfile,
+                isAdmin = isAdmin,
+                email = email.orEmpty(),
+                emailVerified = emailVerified
+            )
         }
 
         val baseHandle = email?.substringBefore('@')?.takeIf { it.isNotBlank() }
@@ -437,7 +615,7 @@ class WrestlingRepository(private val appContext: Context) {
             .trim()
             .ifEmpty { "مشجع مصارعة" }
             .take(WrestlingLimits.MAX_DISPLAY_NAME)
-        val safeAvatar = (photoUrl ?: "").take(WrestlingLimits.MAX_CLIP_URL)
+        val safeAvatar = (photoUrl ?: "").take(WrestlingLimits.MAX_AVATAR_URL)
 
         val profileFields = JSONObject()
             .put("uid", strVal(uid))
@@ -475,7 +653,12 @@ class WrestlingRepository(private val appContext: Context) {
             isVerified = false,
             isPublic = true
         )
-        created to isAdmin
+        AccountSyncResult(
+            profile = created,
+            isAdmin = isAdmin,
+            email = email.orEmpty(),
+            emailVerified = emailVerified
+        )
     }
 
     suspend fun fetchUserInteractions(userId: String): UserInteractions = coroutineScope {
@@ -505,12 +688,19 @@ class WrestlingRepository(private val appContext: Context) {
                 }
                 .toSet()
         }
+        val communitiesDeferred = async {
+            val q = singleEqualQuery("joinedCommunities", "userId", userId, 100)
+            runQuery(parentDocPath = "users/$userId", queryBody = q, includeAuth = true)
+                .mapNotNull { docId(it) }
+                .toSet()
+        }
 
         UserInteractions(
             likedIds = likesDeferred.await(),
             repostedIds = repostsDeferred.await(),
             bookmarkedIds = bookmarksDeferred.await(),
-            followingIds = followsDeferred.await()
+            followingIds = followsDeferred.await(),
+            joinedCommunityIds = communitiesDeferred.await()
         )
     }
 
@@ -520,19 +710,28 @@ class WrestlingRepository(private val appContext: Context) {
         promotion: String,
         category: PostCategory,
         clipUrl: String,
-        clipType: ClipType
+        clipType: ClipType,
+        communityId: String = "",
+        communityName: String = ""
     ): String {
         val trimmed = content.trim().take(WrestlingLimits.MAX_POST_CONTENT)
         require(trimmed.isNotEmpty()) { "لا يمكن نشر مشاركة فارغة." }
         val token = requireAuthToken()
 
         val postId = generateReverseId()
+        val cleanCommunityId = communityId.trim().take(128)
+        val cleanCommunityName = if (cleanCommunityId.isNotEmpty()) {
+            communityName.trim().take(WrestlingLimits.MAX_COMMUNITY_NAME)
+        } else {
+            ""
+        }
+
         val fields = JSONObject()
             .put("postId", strVal(postId))
             .put("authorId", strVal(profile.uid))
             .put("authorName", strVal(profile.displayName.take(WrestlingLimits.MAX_DISPLAY_NAME)))
             .put("authorHandle", strVal(sanitizeHandle(profile.handle, profile.uid)))
-            .put("authorAvatar", strVal(profile.avatarUrl.take(WrestlingLimits.MAX_CLIP_URL)))
+            .put("authorAvatar", strVal(profile.avatarUrl.take(WrestlingLimits.MAX_AVATAR_URL)))
             .put("authorVerified", boolVal(profile.isVerified))
             .put("content", strVal(trimmed))
             .put("promotion", strVal(promotion))
@@ -540,6 +739,8 @@ class WrestlingRepository(private val appContext: Context) {
             .put("clipUrl", strVal(clipUrl.trim().take(WrestlingLimits.MAX_CLIP_URL)))
             .put("clipType", strVal(clipType.wireValue))
             .put("mediaPosterUrl", strVal(""))
+            .put("communityId", strVal(cleanCommunityId))
+            .put("communityName", strVal(cleanCommunityName))
             .put("visibility", strVal("public"))
             .put("likesCount", intVal(0L))
             .put("repostsCount", intVal(0L))
@@ -562,7 +763,12 @@ class WrestlingRepository(private val appContext: Context) {
             delta = 1L
         )
 
-        commitWrites(listOf(postWrite, profileIncWrite), token)
+        val writes = mutableListOf(postWrite, profileIncWrite)
+        if (cleanCommunityId.isNotEmpty()) {
+            writes.add(incrementTransformWrite("communities/$cleanCommunityId", "postsCount", 1L))
+        }
+
+        commitWrites(writes, token)
         triggerPostsRefresh()
         return postId
     }
@@ -580,6 +786,12 @@ class WrestlingRepository(private val appContext: Context) {
                     delta = -1L
                 )
             )
+        }
+        if (post.communityId.isNotBlank()) {
+            val commExists = runCatching { getDoc("communities/${post.communityId}", token) != null }.getOrDefault(false)
+            if (commExists) {
+                writes.add(incrementTransformWrite("communities/${post.communityId}", "postsCount", -1L))
+            }
         }
         commitWrites(writes, token)
         triggerPostsRefresh()
@@ -681,7 +893,7 @@ class WrestlingRepository(private val appContext: Context) {
         val commentId = generateReverseId()
         val handle = sanitizeHandle(profile.handle, profile.uid)
         val displayName = profile.displayName.take(WrestlingLimits.MAX_DISPLAY_NAME)
-        val avatar = profile.avatarUrl.take(WrestlingLimits.MAX_CLIP_URL)
+        val avatar = profile.avatarUrl.take(WrestlingLimits.MAX_AVATAR_URL)
 
         val fields = JSONObject()
             .put("commentId", strVal(commentId))
@@ -766,7 +978,7 @@ class WrestlingRepository(private val appContext: Context) {
         val cleanName = displayName.trim().take(WrestlingLimits.MAX_DISPLAY_NAME).ifEmpty { "مشجع مصارعة" }
         val cleanHandle = sanitizeHandle(handle, uid)
         val cleanBio = bio.trim().take(WrestlingLimits.MAX_BIO)
-        val cleanAvatar = avatarUrl.trim().take(WrestlingLimits.MAX_CLIP_URL)
+        val cleanAvatar = avatarUrl.trim().take(WrestlingLimits.MAX_AVATAR_URL)
 
         val fields = JSONObject()
             .put("displayName", strVal(cleanName))
@@ -804,9 +1016,159 @@ class WrestlingRepository(private val appContext: Context) {
             )
     }
 
+    suspend fun updateProfileFollowers(targetUid: String, nextFollowersCount: Long): PublicProfile? {
+        val token = requireAuthToken()
+        val safeCount = max(0L, nextFollowersCount)
+        val write = JSONObject()
+            .put(
+                "update",
+                JSONObject()
+                    .put("name", "$dbPath/publicProfiles/$targetUid")
+                    .put("fields", JSONObject().put("followersCount", intVal(safeCount)))
+            )
+            .put("updateMask", JSONObject().put("fieldPaths", JSONArray().put("followersCount")))
+            .put("updateTransforms", JSONArray().put(serverTimeTransform("updatedAt")))
+            .put("currentDocument", JSONObject().put("exists", true))
+        commitWrites(listOf(write), token)
+        return getDoc("publicProfiles/$targetUid", token)?.let { docToProfile(it) }
+    }
+
+    suspend fun toggleVerifyUser(targetUid: String, nextVerified: Boolean): PublicProfile? {
+        val token = requireAuthToken()
+        val write = JSONObject()
+            .put(
+                "update",
+                JSONObject()
+                    .put("name", "$dbPath/publicProfiles/$targetUid")
+                    .put("fields", JSONObject().put("isVerified", boolVal(nextVerified)))
+            )
+            .put("updateMask", JSONObject().put("fieldPaths", JSONArray().put("isVerified")))
+            .put("updateTransforms", JSONArray().put(serverTimeTransform("updatedAt")))
+            .put("currentDocument", JSONObject().put("exists", true))
+        commitWrites(listOf(write), token)
+        return getDoc("publicProfiles/$targetUid", token)?.let { docToProfile(it) }
+    }
+
+    suspend fun compressImageToDataUri(
+        context: Context,
+        uri: Uri,
+        maxDim: Int,
+        maxChars: Int,
+        startQuality: Int = 82
+    ): String = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: throw IllegalStateException("تعذر قراءة الصورة المختارة.")
+
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) {
+            throw IllegalStateException("الصورة المختارة غير صالحة أو تالفة.")
+        }
+
+        var sampleSize = 1
+        while ((srcW / sampleSize) > maxDim * 2 || (srcH / sampleSize) > maxDim * 2) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            ?: throw IllegalStateException("تعذر فك ترميز الصورة.")
+
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val oriented = applyExifRotation(decoded, orientation)
+        val longest = max(oriented.width, oriented.height)
+        var working = if (longest > maxDim) {
+            val scale = maxDim.toFloat() / longest.toFloat()
+            val targetW = max(1, (oriented.width * scale).toInt())
+            val targetH = max(1, (oriented.height * scale).toInt())
+            Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also {
+                if (oriented !== decoded) oriented.recycle()
+                decoded.recycle()
+            }
+        } else {
+            if (oriented !== decoded) decoded.recycle()
+            oriented
+        }
+
+        var quality = startQuality
+        var encodedUri = ""
+        repeat(8) {
+            val out = ByteArrayOutputStream()
+            working.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            val candidate = "data:image/jpeg;base64,$b64"
+            encodedUri = candidate
+            if (candidate.length <= maxChars) {
+                if (!working.isRecycled) working.recycle()
+                return@withContext candidate
+            }
+            if (quality > 44) {
+                quality -= 12
+            } else {
+                val nextW = max(96, (working.width * 0.78f).toInt())
+                val nextH = max(96, (working.height * 0.78f).toInt())
+                val shrunk = Bitmap.createScaledBitmap(working, nextW, nextH, true)
+                if (shrunk !== working && !working.isRecycled) working.recycle()
+                working = shrunk
+                quality = 62
+            }
+        }
+        if (!working.isRecycled) working.recycle()
+        if (encodedUri.length > maxChars) {
+            throw IllegalStateException("حجم الصورة كبير جداً حتى بعد الضغط. اختر صورة أصغر.")
+        }
+        encodedUri
+    }
+
+    private fun applyExifRotation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val degrees = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        if (degrees == 0f) return bitmap
+        val matrix = Matrix().apply { postRotate(degrees) }
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
+    }
+
+    suspend fun uploadAvatar(context: Context, uri: Uri): String =
+        compressImageToDataUri(
+            context = context,
+            uri = uri,
+            maxDim = 200,
+            maxChars = WrestlingLimits.MAX_AVATAR_URL - 1500,
+            startQuality = 82
+        )
+
     suspend fun uploadMediaClip(context: Context, uri: Uri): Pair<String, ClipType> = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
-        val mimeType = resolver.getType(uri) ?: "video/mp4"
+        val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+
+        // Images are compressed reliably into crisp JPEG data URIs so they never depend on external auth redirects.
+        if (mimeType.startsWith("image/")) {
+            val dataUri = compressImageToDataUri(
+                context = context,
+                uri = uri,
+                maxDim = 760,
+                maxChars = WrestlingLimits.MAX_CLIP_URL - 4000,
+                startQuality = 84
+            )
+            return@withContext dataUri to ClipType.IMAGE
+        }
+
         var fileName = "clip_${System.currentTimeMillis()}"
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
@@ -829,19 +1191,32 @@ class WrestlingRepository(private val appContext: Context) {
             )
             .build()
 
+        val uploadClient = httpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
         val request = Request.Builder()
             .url("${BuildConfig.MEDIA_BASE_URL}/api/upload-clip")
             .post(requestBody)
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
+        uploadClient.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
+            val contentType = response.header("Content-Type").orEmpty()
+            if (response.code in 300..399 || contentType.contains("text/html", ignoreCase = true)) {
+                throw IllegalStateException("خادم رفع الفيديو المباشر محمي حالياً. الصق رابط YouTube أو رابط MP4 مباشر، أو ارفع صورة.")
+            }
             val json = runCatching { JSONObject(raw) }.getOrNull()
             if (!response.isSuccessful) {
-                val msg = json?.optString("error")?.takeIf { it.isNotBlank() } ?: "فشل رفع اللقطة."
+                val msg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: "تعذر رفع الفيديو (كود ${response.code}). الصق رابط YouTube أو MP4 مباشر."
                 throw IllegalStateException(msg)
             }
             val url = json?.optString("url").orEmpty()
+            if (url.isBlank()) {
+                throw IllegalStateException("لم يُرجع الخادم رابط اللقطة.")
+            }
             val mediaKind = json?.optString("mediaKind")
             val clipType = if (mediaKind == "image") ClipType.IMAGE else ClipType.UPLOADED
             url to clipType
@@ -1063,8 +1438,26 @@ class WrestlingRepository(private val appContext: Context) {
 
     private fun parseFirestoreError(raw: String, code: Int): String {
         val json = runCatching { JSONObject(raw) }.getOrNull()
-        val msg = json?.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-        return msg ?: "خطأ في الاتصال بقاعدة البيانات ($code)."
+        val msg = json?.optJSONObject("error")?.optString("message")?.trim().orEmpty()
+        val status = json?.optJSONObject("error")?.optString("status")?.trim().orEmpty()
+        return when {
+            code == 401 || status == "UNAUTHENTICATED" ->
+                "انتهت جلسة الدخول، يرجى إعادة تسجيل الدخول."
+            code == 403 || status == "PERMISSION_DENIED" || msg.contains("permissions", ignoreCase = true) ->
+                "ليست لديك صلاحية لتنفيذ هذا الإجراء حالياً."
+            code == 404 || status == "NOT_FOUND" ->
+                "العنصر المطلوب غير موجود أو تم حذفه."
+            status == "RESOURCE_EXHAUSTED" || msg.contains("Quota", ignoreCase = true) ->
+                "تم بلوغ الحد اليومي لقاعدة البيانات، يرجى المحاولة لاحقاً."
+            status == "ALREADY_EXISTS" ->
+                "هذا العنصر مسجل بالفعل."
+            code == 429 || code >= 500 || status == "UNAVAILABLE" || status == "DEADLINE_EXCEEDED" ->
+                "الخادم مزدحم حالياً، أعد المحاولة بعد لحظات."
+            msg.isNotBlank() ->
+                "تعذر إتمام الطلب: $msg"
+            else ->
+                "خطأ في الاتصال بقاعدة البيانات ($code)."
+        }
     }
 
     private fun singleEqualQuery(
@@ -1169,6 +1562,8 @@ class WrestlingRepository(private val appContext: Context) {
             clipUrl = readStr(fields, "clipUrl"),
             clipType = readStr(fields, "clipType", "none"),
             mediaPosterUrl = readStr(fields, "mediaPosterUrl"),
+            communityId = readStr(fields, "communityId"),
+            communityName = readStr(fields, "communityName"),
             visibility = readStr(fields, "visibility", "public"),
             likesCount = readLong(fields, "likesCount"),
             repostsCount = readLong(fields, "repostsCount"),
@@ -1194,6 +1589,27 @@ class WrestlingRepository(private val appContext: Context) {
             isPublic = readBool(fields, "isPublic", true),
             followersCount = readLong(fields, "followersCount"),
             followingCount = readLong(fields, "followingCount"),
+            postsCount = readLong(fields, "postsCount"),
+            createdAt = readTimestamp(fields, "createdAt"),
+            updatedAt = readTimestamp(fields, "updatedAt")
+        )
+    }
+
+    private fun docToCommunity(doc: JSONObject): Community? {
+        val fields = doc.optJSONObject("fields") ?: return null
+        val communityId = readStr(fields, "communityId").ifBlank { docId(doc).orEmpty() }
+        if (communityId.isBlank()) return null
+        return Community(
+            communityId = communityId,
+            name = readStr(fields, "name"),
+            description = readStr(fields, "description"),
+            promotion = readStr(fields, "promotion", "WWE"),
+            accentColor = readStr(fields, "accentColor", "#DC2626"),
+            bannerUrl = readStr(fields, "bannerUrl"),
+            creatorId = readStr(fields, "creatorId"),
+            creatorName = readStr(fields, "creatorName"),
+            visibility = readStr(fields, "visibility", "public"),
+            membersCount = readLong(fields, "membersCount"),
             postsCount = readLong(fields, "postsCount"),
             createdAt = readTimestamp(fields, "createdAt"),
             updatedAt = readTimestamp(fields, "updatedAt")

@@ -61,11 +61,11 @@ export const dirtyDozenSuite: DirtyDozenCase[] = [
   {
     id: 5,
     name: 'Unverified Admin Email Bootstrap Spoof',
-    targetPath: 'posts/post_unverified_admin_pin',
+    targetPath: 'publicProfiles/victim_uid',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
     payload: {
-      isPinned: true,
+      followersCount: 100000,
     },
   },
   {
@@ -125,14 +125,12 @@ export const dirtyDozenSuite: DirtyDozenCase[] = [
   },
   {
     id: 12,
-    name: 'Self-Follow or Spoofed Follow Creation',
-    targetPath: 'follows/attacker_uid_attacker_uid',
-    operation: 'create',
+    name: 'Follow & Community Counter Spoofing',
+    targetPath: 'communities/comm_1',
+    operation: 'update',
     expected: 'PERMISSION_DENIED',
     payload: {
-      followId: 'attacker_uid_attacker_uid',
-      followerId: 'attacker_uid',
-      followingId: 'attacker_uid',
+      membersCount: 500,
     },
   },
 ];

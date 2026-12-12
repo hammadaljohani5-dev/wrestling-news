@@ -60,7 +60,7 @@
         },
         "avatarUrl": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 45000
         },
         "favoritePromotion": {
           "type": "string",
@@ -136,7 +136,7 @@
         },
         "authorAvatar": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 45000
         },
         "authorVerified": {
           "type": "boolean"
@@ -156,7 +156,7 @@
         },
         "clipUrl": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 180000
         },
         "clipType": {
           "type": "string",
@@ -165,6 +165,14 @@
         "mediaPosterUrl": {
           "type": "string",
           "maxLength": 500
+        },
+        "communityId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "communityName": {
+          "type": "string",
+          "maxLength": 60
         },
         "visibility": {
           "type": "string",
@@ -249,7 +257,7 @@
         },
         "authorAvatar": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 45000
         },
         "content": {
           "type": "string",
@@ -326,6 +334,114 @@
       },
       "required": ["followId", "followerId", "followingId", "createdAt"]
     },
+    "Community": {
+      "title": "Community",
+      "description": "X-style wrestling community room for discussions and clips.",
+      "type": "object",
+      "properties": {
+        "communityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "promotion": {
+          "type": "string",
+          "enum": ["WWE", "AEW", "NXT", "NJPW", "TNA", "عام"]
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "bannerUrl": {
+          "type": "string",
+          "maxLength": 45000
+        },
+        "creatorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "membersCount": {
+          "type": "number"
+        },
+        "postsCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "communityId",
+        "name",
+        "description",
+        "promotion",
+        "accentColor",
+        "bannerUrl",
+        "creatorId",
+        "creatorName",
+        "visibility",
+        "membersCount",
+        "postsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityMembership": {
+      "title": "CommunityMembership",
+      "description": "User membership record inside a wrestling community.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "communityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "communityId", "role", "createdAt"]
+    },
     "AdminRecord": {
       "title": "AdminRecord",
       "description": "Admin role marker document.",
@@ -373,6 +489,14 @@
     "/users/{userId}/bookmarks/{postId}": {
       "schema": { "$ref": "#/entities/UserPostAction" },
       "description": "Posts bookmarked by a user."
+    },
+    "/users/{userId}/joinedCommunities/{communityId}": {
+      "schema": { "$ref": "#/entities/CommunityMembership" },
+      "description": "Communities joined by a user."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "X-style wrestling communities."
     },
     "/follows/{followId}": {
       "schema": { "$ref": "#/entities/FollowRelation" },

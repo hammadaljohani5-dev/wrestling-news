@@ -37,10 +37,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -95,17 +98,19 @@ import studio.ai.wrestling_new.data.PromotionFilter
 import studio.ai.wrestling_new.data.PublicProfile
 import studio.ai.wrestling_new.ui.WrestlingUiState
 import studio.ai.wrestling_new.ui.WrestlingViewModel
+import studio.ai.wrestling_new.ui.components.AppColorPickerDialog
 import studio.ai.wrestling_new.ui.components.AuthPromptDialog
 import studio.ai.wrestling_new.ui.components.CommentsBottomSheet
+import studio.ai.wrestling_new.ui.components.CommunitiesScreen
+import studio.ai.wrestling_new.ui.components.CommunityDetailScreen
 import studio.ai.wrestling_new.ui.components.ComposePostSheet
 import studio.ai.wrestling_new.ui.components.PostCard
 import studio.ai.wrestling_new.ui.components.ProfileScreen
 import studio.ai.wrestling_new.ui.components.UserAvatar
 import studio.ai.wrestling_new.ui.components.WrestlingBrandMark
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
-import studio.ai.wrestling_new.ui.theme.CrimsonAccent
-import studio.ai.wrestling_new.ui.theme.CrimsonBright
 import studio.ai.wrestling_new.ui.theme.WrestlingNewsTheme
+import studio.ai.wrestling_new.ui.theme.appAccent
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,7 +121,10 @@ class MainActivity : ComponentActivity() {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                WrestlingNewsTheme(darkTheme = state.isDarkTheme) {
+                WrestlingNewsTheme(
+                    darkTheme = state.isDarkTheme,
+                    accentColorArgb = state.accentColorArgb
+                ) {
                     WrestlingNewsNativeApp(
                         state = state,
                         viewModel = viewModel
@@ -133,6 +141,7 @@ private fun WrestlingNewsNativeApp(
     viewModel: WrestlingViewModel
 ) {
     val activityContext = LocalContext.current
+    val accent = MaterialTheme.appAccent
 
     val filteredPosts = remember(
         state.posts,
@@ -141,6 +150,7 @@ private fun WrestlingNewsNativeApp(
         state.navTab,
         state.feedTab,
         state.interactions.followingIds,
+        state.interactions.bookmarkedIds,
         state.currentProfile?.uid
     ) {
         var list = state.posts
@@ -153,7 +163,8 @@ private fun WrestlingNewsNativeApp(
                 it.content.lowercase().contains(q) ||
                     it.authorName.lowercase().contains(q) ||
                     it.authorHandle.lowercase().contains(q) ||
-                    it.promotion.lowercase().contains(q)
+                    it.promotion.lowercase().contains(q) ||
+                    it.communityName.lowercase().contains(q)
             }
         }
         if (state.navTab == NavTab.HOME) {
@@ -202,6 +213,14 @@ private fun WrestlingNewsNativeApp(
             }
     }
 
+    val activeCommunity = remember(state.navTab, state.activeCommunityId, state.communities) {
+        if (state.navTab == NavTab.COMMUNITIES && state.activeCommunityId != null) {
+            state.communities.firstOrNull { it.communityId == state.activeCommunityId }
+        } else {
+            null
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -216,27 +235,28 @@ private fun WrestlingNewsNativeApp(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(58.dp)
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 14.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { viewModel.setNavTab(NavTab.HOME) }
                                 .padding(vertical = 4.dp)
                         ) {
                             WrestlingBrandMark(size = 30.dp)
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(9.dp))
                             Text(
                                 text = buildAnnotatedString {
                                     withStyle(SpanStyle(color = MaterialTheme.colorScheme.onBackground)) {
                                         append("Saudi Wrestling ")
                                     }
-                                    withStyle(SpanStyle(color = CrimsonBright)) {
+                                    withStyle(SpanStyle(color = accent.bright)) {
                                         append("News")
                                     }
                                 },
-                                fontSize = 16.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -245,21 +265,53 @@ private fun WrestlingNewsNativeApp(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Surface(
+                                onClick = viewModel::openColorPicker,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f)),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Palette,
+                                        contentDescription = "لون التطبيق",
+                                        tint = accent.bright,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { viewModel.setNavTab(NavTab.BOOKMARKS) },
+                                shape = CircleShape,
+                                color = if (state.navTab == NavTab.BOOKMARKS) accent.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Icon(
+                                        imageVector = if (state.navTab == NavTab.BOOKMARKS) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                        contentDescription = "المحفوظات",
+                                        tint = if (state.navTab == NavTab.BOOKMARKS) accent.bright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                             Surface(
                                 onClick = viewModel::toggleTheme,
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                     Icon(
                                         imageVector = if (state.isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                                         contentDescription = "تبديل المظهر",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -267,7 +319,7 @@ private fun WrestlingNewsNativeApp(
                                 Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .border(1.5.dp, CrimsonAccent.copy(alpha = 0.65f), CircleShape)
+                                        .border(1.5.dp, accent.primary.copy(alpha = 0.65f), CircleShape)
                                         .padding(2.dp)
                                         .clickable {
                                             viewModel.openAuthorProfile(state.currentProfile.uid)
@@ -276,19 +328,19 @@ private fun WrestlingNewsNativeApp(
                                     UserAvatar(
                                         avatarUrl = state.currentProfile.avatarUrl,
                                         displayName = state.currentProfile.displayName,
-                                        sizeDp = 32
+                                        sizeDp = 30
                                     )
                                 }
                             } else {
                                 Button(
                                     onClick = viewModel::openAuthDialog,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = CrimsonAccent,
-                                        contentColor = Color.White
+                                        containerColor = accent.primary,
+                                        contentColor = accent.onPrimary
                                     ),
                                     shape = RoundedCornerShape(18.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(36.dp)
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(34.dp)
                                 ) {
                                     Text(
                                         text = "دخول",
@@ -304,11 +356,16 @@ private fun WrestlingNewsNativeApp(
             }
         },
         floatingActionButton = {
-            if (state.navTab != NavTab.PROFILE) {
+            if (state.navTab != NavTab.PROFILE && !(state.navTab == NavTab.COMMUNITIES && activeCommunity == null)) {
                 FloatingActionButton(
-                    onClick = { viewModel.openCompose(clipMode = state.navTab == NavTab.CLIPS) },
-                    containerColor = CrimsonAccent,
-                    contentColor = Color.White,
+                    onClick = {
+                        viewModel.openCompose(
+                            clipMode = state.navTab == NavTab.CLIPS,
+                            communityId = activeCommunity?.communityId.orEmpty()
+                        )
+                    },
+                    containerColor = accent.primary,
+                    contentColor = accent.onPrimary,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.size(52.dp)
                 ) {
@@ -355,20 +412,20 @@ private fun WrestlingNewsNativeApp(
                         val items = listOf(
                             Triple(NavTab.HOME, Icons.Filled.Home, Icons.Outlined.Home),
                             Triple(NavTab.EXPLORE, Icons.Filled.Explore, Icons.Outlined.Explore),
+                            Triple(NavTab.COMMUNITIES, Icons.Filled.Groups, Icons.Outlined.Groups),
                             Triple(NavTab.CLIPS, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
-                            Triple(NavTab.BOOKMARKS, Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
                             Triple(NavTab.PROFILE, Icons.Filled.Person, Icons.Outlined.PersonOutline)
                         )
                         items.forEach { (tab, filledIcon, outlinedIcon) ->
                             val selected = state.navTab == tab
-                            val tint = if (selected) CrimsonBright else MaterialTheme.colorScheme.onSurfaceVariant
+                            val tint = if (selected) accent.bright else MaterialTheme.colorScheme.onSurfaceVariant
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(if (selected) CrimsonAccent.copy(alpha = 0.14f) else Color.Transparent)
+                                    .background(if (selected) accent.primary.copy(alpha = 0.14f) else Color.Transparent)
                                     .clickable { viewModel.setNavTab(tab) }
                             ) {
                                 Column(
@@ -409,13 +466,13 @@ private fun WrestlingNewsNativeApp(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .background(CrimsonAccent.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                        .border(1.dp, CrimsonAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .background(accent.primary.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                        .border(1.dp, accent.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = state.bannerMessage,
-                        color = CrimsonBright,
+                        color = accent.bright,
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.weight(1f)
                     )
@@ -423,7 +480,7 @@ private fun WrestlingNewsNativeApp(
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = "إغلاق التنبيه",
-                            tint = CrimsonBright,
+                            tint = accent.bright,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -434,13 +491,24 @@ private fun WrestlingNewsNativeApp(
                 ProfileScreen(
                     viewedProfile = viewedProfile,
                     currentProfile = state.currentProfile,
+                    currentUserEmail = state.currentUserEmail,
                     isAdmin = state.isAdmin,
                     isFollowing = state.interactions.followingIds.contains(viewedProfile.uid),
+                    uploadingAvatar = state.uploadingAvatar,
+                    boostingFollowers = state.boostingFollowers,
                     posts = state.posts,
                     interactions = state.interactions,
                     onBack = { viewModel.setNavTab(NavTab.HOME) },
                     onToggleFollow = viewModel::toggleFollow,
                     onUpdateProfile = viewModel::updateProfile,
+                    onUploadAvatar = viewModel::uploadAvatar,
+                    onBoostFollowers = viewModel::boostFollowers,
+                    onSetExactFollowers = viewModel::setExactFollowers,
+                    onToggleVerifyUser = viewModel::toggleVerifyUser,
+                    onOpenColorPicker = viewModel::openColorPicker,
+                    onSendAdminVerification = viewModel::sendAdminEmailVerificationLink,
+                    onRefreshAdminStatus = viewModel::refreshAdminVerificationStatus,
+                    onSwitchToGoogle = { viewModel.signInWithGoogleSmart(activityContext) },
                     onSignOut = viewModel::signOut,
                     onLike = viewModel::toggleLike,
                     onRepost = viewModel::toggleRepost,
@@ -449,8 +517,47 @@ private fun WrestlingNewsNativeApp(
                     onSelectAuthor = viewModel::openAuthorProfile,
                     onSelectHashtag = viewModel::openHashtag,
                     onDelete = viewModel::deletePost,
-                    onTogglePin = viewModel::togglePin
+                    onTogglePin = viewModel::togglePin,
+                    onSelectCommunity = viewModel::openCommunity
                 )
+            } else if (state.navTab == NavTab.COMMUNITIES) {
+                if (activeCommunity != null) {
+                    CommunityDetailScreen(
+                        community = activeCommunity,
+                        posts = state.posts,
+                        joined = state.interactions.joinedCommunityIds.contains(activeCommunity.communityId),
+                        currentProfile = state.currentProfile,
+                        isAdmin = state.isAdmin,
+                        interactions = state.interactions,
+                        onBack = viewModel::closeCommunity,
+                        onToggleJoin = viewModel::toggleJoinCommunity,
+                        onComposeInCommunity = { commId ->
+                            viewModel.openCompose(clipMode = false, communityId = commId)
+                        },
+                        onLike = viewModel::toggleLike,
+                        onRepost = viewModel::toggleRepost,
+                        onBookmark = viewModel::toggleBookmark,
+                        onOpenComments = viewModel::openComments,
+                        onSelectAuthor = viewModel::openAuthorProfile,
+                        onSelectHashtag = viewModel::openHashtag,
+                        onDelete = viewModel::deletePost,
+                        onTogglePin = viewModel::togglePin
+                    )
+                } else {
+                    CommunitiesScreen(
+                        communities = state.communities,
+                        loading = state.communitiesLoading,
+                        seeding = state.seedingCommunities,
+                        creating = state.creatingCommunity,
+                        joinedCommunityIds = state.interactions.joinedCommunityIds,
+                        currentProfile = state.currentProfile,
+                        onOpenCommunity = viewModel::openCommunity,
+                        onToggleJoin = viewModel::toggleJoinCommunity,
+                        onCreateCommunity = viewModel::createCommunity,
+                        onSeedStarters = viewModel::seedStarterCommunities,
+                        onRequireAuth = viewModel::openAuthDialog
+                    )
+                }
             } else {
                 when (state.navTab) {
                     NavTab.HOME -> {
@@ -478,7 +585,7 @@ private fun WrestlingNewsNativeApp(
                                 onValueChange = viewModel::setSearchQuery,
                                 placeholder = {
                                     Text(
-                                        text = "ابحث عن مصارع، عرض، أو هاشتاج...",
+                                        text = "ابحث عن مصارع، عرض، مجتمع، أو هاشتاج...",
                                         fontSize = 13.sp
                                     )
                                 },
@@ -501,7 +608,7 @@ private fun WrestlingNewsNativeApp(
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = MaterialTheme.colorScheme.surface,
                                     unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    focusedBorderColor = CrimsonAccent,
+                                    focusedBorderColor = accent.primary,
                                     unfocusedBorderColor = MaterialTheme.colorScheme.outline
                                 ),
                                 modifier = Modifier.fillMaxWidth()
@@ -527,7 +634,7 @@ private fun WrestlingNewsNativeApp(
                                 Icon(
                                     imageVector = Icons.Filled.VideoLibrary,
                                     contentDescription = null,
-                                    tint = CrimsonBright,
+                                    tint = accent.bright,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(Modifier.width(10.dp))
@@ -546,7 +653,10 @@ private fun WrestlingNewsNativeApp(
                             }
                             Button(
                                 onClick = { viewModel.openCompose(clipMode = true) },
-                                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accent.primary,
+                                    contentColor = accent.onPrimary
+                                ),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier.height(36.dp)
@@ -580,7 +690,7 @@ private fun WrestlingNewsNativeApp(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
                     }
 
-                    NavTab.PROFILE -> Unit
+                    NavTab.COMMUNITIES, NavTab.PROFILE -> Unit
                 }
 
                 when {
@@ -611,7 +721,10 @@ private fun WrestlingNewsNativeApp(
                                 Spacer(Modifier.height(12.dp))
                                 Button(
                                     onClick = viewModel::openAuthDialog,
-                                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accent.primary,
+                                        contentColor = accent.onPrimary
+                                    ),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Text("تسجيل الدخول", fontWeight = FontWeight.Bold)
@@ -677,7 +790,10 @@ private fun WrestlingNewsNativeApp(
                                                     Button(
                                                         onClick = viewModel::publishStarterPack,
                                                         enabled = !state.seedingStarter,
-                                                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = accent.primary,
+                                                            contentColor = accent.onPrimary
+                                                        ),
                                                         shape = RoundedCornerShape(10.dp)
                                                     ) {
                                                         Text(
@@ -687,7 +803,7 @@ private fun WrestlingNewsNativeApp(
                                                     }
                                                 } else {
                                                     TextButton(onClick = viewModel::openAuthDialog) {
-                                                        Text("سجّل دخولك للنشر", color = CrimsonBright)
+                                                        Text("سجّل دخولك للنشر", color = accent.bright)
                                                     }
                                                 }
                                             }
@@ -710,7 +826,8 @@ private fun WrestlingNewsNativeApp(
                                         onSelectAuthor = viewModel::openAuthorProfile,
                                         onSelectHashtag = viewModel::openHashtag,
                                         onDelete = viewModel::deletePost,
-                                        onTogglePin = viewModel::togglePin
+                                        onTogglePin = viewModel::togglePin,
+                                        onSelectCommunity = viewModel::openCommunity
                                     )
                                 }
                             }
@@ -724,6 +841,8 @@ private fun WrestlingNewsNativeApp(
     if (state.showComposeSheet) {
         ComposePostSheet(
             initialClipMode = state.composeClipMode,
+            initialCommunityId = state.composeCommunityId,
+            communities = state.communities,
             uploadingMedia = state.uploadingMedia,
             publishingPost = state.publishingPost,
             onDismiss = viewModel::closeCompose,
@@ -767,6 +886,14 @@ private fun WrestlingNewsNativeApp(
             }
         )
     }
+
+    if (state.showColorPickerDialog) {
+        AppColorPickerDialog(
+            currentColorArgb = state.accentColorArgb,
+            onDismiss = viewModel::closeColorPicker,
+            onSelectColor = viewModel::setAccentColor
+        )
+    }
 }
 
 @Composable
@@ -774,6 +901,7 @@ private fun FeedUnderlineTabs(
     selected: FeedFilterTab,
     onSelect: (FeedFilterTab) -> Unit
 ) {
+    val accent = MaterialTheme.appAccent
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -800,14 +928,14 @@ private fun FeedUnderlineTabs(
                     Surface(
                         onClick = { onSelect(tab) },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (active) CrimsonAccent else Color.Transparent,
+                        color = if (active) accent.primary else Color.Transparent,
                         tonalElevation = 0.dp
                     ) {
                         Text(
                             text = tab.label,
                             fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (active) accent.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
@@ -823,6 +951,7 @@ private fun PromotionFilterBar(
     selected: PromotionFilter,
     onSelect: (PromotionFilter) -> Unit
 ) {
+    val accent = MaterialTheme.appAccent
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -855,7 +984,7 @@ private fun PromotionFilterBar(
                         .width(18.dp)
                         .height(2.5.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(if (active) CrimsonAccent else Color.Transparent)
+                        .background(if (active) accent.primary else Color.Transparent)
                 )
             }
         }
@@ -867,6 +996,7 @@ private fun ArenaHeroSpotlightCard(
     postsCount: Int,
     onCompose: () -> Unit
 ) {
+    val accent = MaterialTheme.appAccent
     Surface(
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
@@ -890,7 +1020,7 @@ private fun ArenaHeroSpotlightCard(
                             colors = listOf(
                                 Color(0xEE090A0F),
                                 Color(0xC8090A0F),
-                                Color(0x55DC2626)
+                                accent.primary.copy(alpha = 0.34f)
                             )
                         )
                     )
@@ -924,13 +1054,13 @@ private fun ArenaHeroSpotlightCard(
                 Surface(
                     onClick = onCompose,
                     shape = RoundedCornerShape(10.dp),
-                    color = CrimsonAccent
+                    color = accent.primary
                 ) {
                     Text(
                         text = "نشر خبر",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = accent.onPrimary,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                     )
                 }
@@ -996,6 +1126,7 @@ private fun InlineQuickComposerCard(
     profile: PublicProfile?,
     onOpenCompose: (clipMode: Boolean) -> Unit
 ) {
+    val accent = MaterialTheme.appAccent
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -1048,7 +1179,7 @@ private fun InlineQuickComposerCard(
                             Icon(
                                 imageVector = Icons.Filled.Upload,
                                 contentDescription = null,
-                                tint = CrimsonBright,
+                                tint = accent.bright,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
@@ -1085,13 +1216,13 @@ private fun InlineQuickComposerCard(
                     Surface(
                         onClick = { onOpenCompose(false) },
                         shape = RoundedCornerShape(10.dp),
-                        color = CrimsonAccent
+                        color = accent.primary
                     ) {
                         Text(
                             text = "نشر",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = accent.onPrimary,
                             modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp)
                         )
                     }
@@ -1111,6 +1242,7 @@ private fun ExploreTrendingAndAccountsSection(
     onSelectProfile: (String) -> Unit,
     onToggleFollow: (String) -> Unit
 ) {
+    val accent = MaterialTheme.appAccent
     val trendingTags = remember(posts) {
         val counts = linkedMapOf<String, Int>()
         val tagRegex = Regex("#[a-zA-Z0-9_\\u0600-\\u06FF]+")
@@ -1136,143 +1268,143 @@ private fun ExploreTrendingAndAccountsSection(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = CrimsonBright,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "الترند في عالم المصارعة",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                trendingTags.forEachIndexed { idx, (tag, count) ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSelectHashtag(tag) }
-                            .padding(vertical = 8.dp, horizontal = 4.dp)
-                    ) {
-                        Text(
-                            text = tag,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "$count مشاركات",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (idx < trendingTags.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                    }
-                }
-            }
-        }
-
-        if (suggestedAccounts.isNotEmpty()) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(14.dp)
-                ) {
-                    Text(
-                        text = "حسابات تستحق المتابعة",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    suggestedAccounts.forEach { acc ->
-                        val following = followingIds.contains(acc.uid)
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocalFireDepartment,
+                            contentDescription = null,
+                            tint = accent.bright,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "الترند في عالم المصارعة",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    trendingTags.forEachIndexed { idx, (tag, count) ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSelectHashtag(tag) }
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
                         ) {
+                            Text(
+                                text = tag,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$count مشاركات",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (idx < trendingTags.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        }
+                    }
+                }
+            }
+
+            if (suggestedAccounts.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Text(
+                            text = "حسابات تستحق المتابعة",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        suggestedAccounts.forEach { acc ->
+                            val following = followingIds.contains(acc.uid)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onSelectProfile(acc.uid) }
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                UserAvatar(
-                                    avatarUrl = acc.avatarUrl,
-                                    displayName = acc.displayName,
-                                    sizeDp = 38
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = acc.displayName,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (acc.isVerified) {
-                                            Spacer(Modifier.width(4.dp))
-                                            Icon(
-                                                imageVector = Icons.Filled.Verified,
-                                                contentDescription = null,
-                                                tint = ChampionshipGold,
-                                                modifier = Modifier.size(14.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { onSelectProfile(acc.uid) }
+                                ) {
+                                    UserAvatar(
+                                        avatarUrl = acc.avatarUrl,
+                                        displayName = acc.displayName,
+                                        sizeDp = 38
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = acc.displayName,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            if (acc.isVerified) {
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector = Icons.Filled.Verified,
+                                                    contentDescription = null,
+                                                    tint = ChampionshipGold,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
                                         }
+                                        Text(
+                                            text = "@${acc.handle}",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
                                     }
+                                }
+                                Surface(
+                                    onClick = { onToggleFollow(acc.uid) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (following) Color.Transparent else accent.primary,
+                                    border = if (following) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
+                                ) {
                                     Text(
-                                        text = "@${acc.handle}",
+                                        text = if (following) "يتابع" else "متابعة",
                                         fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (following) MaterialTheme.colorScheme.onSurface else accent.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                     )
                                 }
-                            }
-                            Surface(
-                                onClick = { onToggleFollow(acc.uid) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (following) Color.Transparent else MaterialTheme.colorScheme.onSurface,
-                                border = if (following) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
-                            ) {
-                                Text(
-                                    text = if (following) "يتابع" else "متابعة",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (following) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
                             }
                         }
                     }
                 }
             }
-        }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     }

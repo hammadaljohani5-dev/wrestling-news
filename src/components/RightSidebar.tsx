@@ -72,7 +72,7 @@ export function RightSidebar({
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="ابحث عن مصارع، عرض، أو هاشتاج..."
-          className="w-full h-11 pr-10 pl-9 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12141A] text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-red-600"
+          className="w-full h-11 pr-10 pl-9 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12141A] text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-[var(--app-accent)]"
         />
         {searchQuery && (
           <button
@@ -89,7 +89,7 @@ export function RightSidebar({
       {/* Promotions Activity Card */}
       <section className="rounded-2xl border border-zinc-200 dark:border-zinc-800/80 bg-white dark:bg-[#12141A] p-4 space-y-3">
         <div className="flex items-center gap-2">
-          <Flame className="w-4 h-4 text-red-500" />
+          <Flame className="w-4 h-4 text-[var(--app-accent)]" />
           <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
             الترند في عالم المصارعة
           </h3>
@@ -119,7 +119,7 @@ export function RightSidebar({
               key={promo}
               type="button"
               onClick={() => onSelectPromotion(promo)}
-              className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 hover:bg-red-600 hover:text-white text-xs font-display font-bold text-zinc-700 dark:text-zinc-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 hover:bg-[var(--app-accent)] hover:text-[var(--app-accent-on)] text-xs font-display font-bold text-zinc-700 dark:text-zinc-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {promo} · <span className="font-mono-tabular">{promoCounts[promo]}</span>
             </button>

@@ -6,7 +6,13 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -21,6 +27,8 @@ val LightBg = Color(0xFFF8FAFC)
 val LightSurface = Color(0xFFFFFFFF)
 val LightBorder = Color(0xFFE2E8F0)
 
+const val DEFAULT_ACCENT_COLOR_ARGB: Long = 0xFFDC2626L
+
 val CrimsonAccent = Color(0xFFDC2626)
 val CrimsonBright = Color(0xFFEF4444)
 val ChampionshipGold = Color(0xFFF59E0B)
@@ -28,6 +36,62 @@ val EmeraldAction = Color(0xFF10B981)
 val SkyReply = Color(0xFF0EA5E9)
 val MutedDarkText = Color(0xFFA1A1AA)
 val MutedLightText = Color(0xFF64748B)
+
+data class AccentPreset(val name: String, val argb: Long)
+
+val AccentColorPresets = listOf(
+    AccentPreset("أحمر الحلبة", 0xFFDC2626L),
+    AccentPreset("ذهبي البطولة", 0xFFD97706L),
+    AccentPreset("أزرق سماكداون", 0xFF2563EBL),
+    AccentPreset("أخضر الزمرد", 0xFF059669L),
+    AccentPreset("بنفسجي ملكي", 0xFF7C3AEDL),
+    AccentPreset("سماوي كهربائي", 0xFF0891B2L),
+    AccentPreset("برتقالي ناري", 0xFFEA580CL),
+    AccentPreset("وردي جريء", 0xFFDB2777L)
+)
+
+data class AppAccentColors(
+    val primary: Color,
+    val bright: Color,
+    val onPrimary: Color,
+    val hex: String
+)
+
+fun contrastOnColor(bg: Color): Color =
+    if (bg.luminance() > 0.45f) Color(0xFF090A0F) else Color.White
+
+fun brightenAccentColor(color: Color, darkTheme: Boolean): Color =
+    if (darkTheme) {
+        if (color.luminance() < 0.35f) lerp(color, Color.White, 0.22f) else color
+    } else {
+        if (color.luminance() > 0.45f) lerp(color, Color.Black, 0.2f) else color
+    }
+
+fun colorToHex(color: Color): String {
+    val rgb = color.toArgb() and 0x00FFFFFF
+    return "#%06X".format(rgb)
+}
+
+fun parseHexColorOrNull(raw: String): Color? {
+    val cleaned = raw.trim().removePrefix("#")
+    if (cleaned.length != 6) return null
+    val rgb = cleaned.toLongOrNull(16) ?: return null
+    return Color((0xFF000000L or rgb).toInt())
+}
+
+val LocalAppAccent = staticCompositionLocalOf {
+    AppAccentColors(
+        primary = CrimsonAccent,
+        bright = CrimsonBright,
+        onPrimary = Color.White,
+        hex = "#DC2626"
+    )
+}
+
+val MaterialTheme.appAccent: AppAccentColors
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalAppAccent.current
 
 val WrestlingFontFamily = FontFamily(
     Font(R.font.ibm_plex_sans_arabic_regular, FontWeight.Normal),
@@ -165,15 +229,33 @@ private val WrestlingTypography = Typography(
 @Composable
 fun WrestlingNewsTheme(
     darkTheme: Boolean = true,
+    accentColorArgb: Long = DEFAULT_ACCENT_COLOR_ARGB,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkPalette else LightPalette,
-        typography = WrestlingTypography
-    ) {
-        ProvideTextStyle(
-            value = TextStyle(fontFamily = WrestlingFontFamily),
-            content = content
-        )
+    val primary = Color(accentColorArgb.toInt())
+    val onPrimary = contrastOnColor(primary)
+    val bright = brightenAccentColor(primary, darkTheme)
+    val accentColors = AppAccentColors(
+        primary = primary,
+        bright = bright,
+        onPrimary = onPrimary,
+        hex = colorToHex(primary)
+    )
+    val palette = if (darkTheme) {
+        DarkPalette.copy(primary = primary, onPrimary = onPrimary)
+    } else {
+        LightPalette.copy(primary = primary, onPrimary = onPrimary)
+    }
+
+    CompositionLocalProvider(LocalAppAccent provides accentColors) {
+        MaterialTheme(
+            colorScheme = palette,
+            typography = WrestlingTypography
+        ) {
+            ProvideTextStyle(
+                value = TextStyle(fontFamily = WrestlingFontFamily),
+                content = content
+            )
+        }
     }
 }

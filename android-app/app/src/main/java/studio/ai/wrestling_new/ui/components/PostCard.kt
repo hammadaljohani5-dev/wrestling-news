@@ -2,6 +2,7 @@ package studio.ai.wrestling_new.ui.components
 
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
@@ -45,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -55,12 +58,12 @@ import coil.compose.AsyncImage
 import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.data.Post
 import studio.ai.wrestling_new.data.PostCategory
+import studio.ai.wrestling_new.data.formatCountAr
 import studio.ai.wrestling_new.data.formatRelativeTimeAr
 import studio.ai.wrestling_new.data.resolveMediaUrl
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
-import studio.ai.wrestling_new.ui.theme.CrimsonAccent
-import studio.ai.wrestling_new.ui.theme.CrimsonBright
 import studio.ai.wrestling_new.ui.theme.EmeraldAction
+import studio.ai.wrestling_new.ui.theme.appAccent
 
 @Composable
 fun UserAvatar(
@@ -69,6 +72,9 @@ fun UserAvatar(
     sizeDp: Int = 40,
     modifier: Modifier = Modifier
 ) {
+    val accent = MaterialTheme.appAccent
+    val decodedBitmap = remember(avatarUrl) { decodeDataImageBitmap(avatarUrl) }
+    val localDrawable = remember(avatarUrl) { resolveStarterDrawableRes(avatarUrl) }
     val resolved = remember(avatarUrl) { resolveMediaUrl(avatarUrl) }
     val initial = remember(displayName) {
         displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "W"
@@ -78,24 +84,43 @@ fun UserAvatar(
         .clip(CircleShape)
         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f), CircleShape)
 
-    if (resolved.isNotBlank()) {
-        AsyncImage(
-            model = resolved,
-            contentDescription = displayName,
-            contentScale = ContentScale.Crop,
-            modifier = ringModifier.background(MaterialTheme.colorScheme.surfaceVariant)
-        )
-    } else {
-        Box(
-            modifier = ringModifier.background(CrimsonAccent),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = initial,
-                color = Color.White,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = (sizeDp * 0.42f).sp
+    when {
+        decodedBitmap != null -> {
+            Image(
+                bitmap = decodedBitmap,
+                contentDescription = displayName,
+                contentScale = ContentScale.Crop,
+                modifier = ringModifier.background(MaterialTheme.colorScheme.surfaceVariant)
             )
+        }
+        localDrawable != null -> {
+            Image(
+                painter = painterResource(id = localDrawable),
+                contentDescription = displayName,
+                contentScale = ContentScale.Crop,
+                modifier = ringModifier.background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+        }
+        resolved.isNotBlank() -> {
+            AsyncImage(
+                model = resolved,
+                contentDescription = displayName,
+                contentScale = ContentScale.Crop,
+                modifier = ringModifier.background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+        }
+        else -> {
+            Box(
+                modifier = ringModifier.background(accent.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = initial,
+                    color = accent.onPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = (sizeDp * 0.42f).sp
+                )
+            }
         }
     }
 }
@@ -118,8 +143,10 @@ fun PostCard(
     onSelectHashtag: (String) -> Unit,
     onDelete: (Post) -> Unit,
     onTogglePin: (Post) -> Unit,
+    onSelectCommunity: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val accent = MaterialTheme.appAccent
     val context = LocalContext.current
     val canDelete = currentUid != null && (currentUid == post.authorId || isAdmin)
     val categoryLabel = remember(post.category) { PostCategory.fromWire(post.category).label }
@@ -157,6 +184,34 @@ fun PostCard(
                         text = "خبر مثبت من الإدارة",
                         style = MaterialTheme.typography.labelMedium,
                         color = ChampionshipGold
+                    )
+                }
+            }
+
+            if (post.communityId.isNotBlank() && post.communityName.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(accent.primary.copy(alpha = 0.12f))
+                        .clickable { onSelectCommunity(post.communityId) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Groups,
+                        contentDescription = null,
+                        tint = accent.bright,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = post.communityName,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent.bright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -222,7 +277,7 @@ fun PostCard(
                                     text = post.promotion,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = CrimsonBright
+                                    color = accent.bright
                                 )
                                 Text(
                                     text = "·",
@@ -285,7 +340,7 @@ fun PostCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    val annotated = remember(post.content) {
+                    val annotated = remember(post.content, accent.bright) {
                         buildAnnotatedString {
                             val text = post.content
                             append(text)
@@ -299,7 +354,7 @@ fun PostCard(
                                 )
                                 addStyle(
                                     style = SpanStyle(
-                                        color = CrimsonBright,
+                                        color = accent.bright,
                                         fontWeight = FontWeight.SemiBold
                                     ),
                                     start = match.range.first,
@@ -358,8 +413,8 @@ fun PostCard(
                         ActionCounterButton(
                             icon = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             count = post.likesCount,
-                            tint = if (isLiked) CrimsonBright else MaterialTheme.colorScheme.onSurfaceVariant,
-                            activeBg = if (isLiked) CrimsonBright.copy(alpha = 0.12f) else null,
+                            tint = if (isLiked) accent.bright else MaterialTheme.colorScheme.onSurfaceVariant,
+                            activeBg = if (isLiked) accent.primary.copy(alpha = 0.14f) else null,
                             contentDescription = "إعجاب",
                             onClick = { onLike(post) }
                         )
@@ -433,7 +488,7 @@ private fun ActionCounterButton(
         )
         Spacer(Modifier.width(5.dp))
         Text(
-            text = count.toString(),
+            text = formatCountAr(count),
             style = MaterialTheme.typography.labelMedium,
             color = tint
         )

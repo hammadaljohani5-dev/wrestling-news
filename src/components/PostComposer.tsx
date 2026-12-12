@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Film, Link2, Loader2, Send, Upload, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Film, Link2, Loader2, Send, Upload, Users, X } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { MediaPlayer } from './MediaPlayer';
 import {
@@ -7,6 +7,7 @@ import {
   MAX_POST_CONTENT,
   PROMOTIONS,
   type ClipType,
+  type Community,
   type PostCategory,
   type Promotion,
   type PublicProfile,
@@ -15,6 +16,8 @@ import { createWrestlingPost, parseVideoLink, uploadMediaClip } from '../lib/wre
 
 interface PostComposerProps {
   profile: PublicProfile | null;
+  communities?: Community[];
+  defaultCommunityId?: string;
   onRequireAuth: () => void;
   onPostCreated?: () => void;
   compact?: boolean;
@@ -23,6 +26,8 @@ interface PostComposerProps {
 
 export function PostComposer({
   profile,
+  communities = [],
+  defaultCommunityId = '',
   onRequireAuth,
   onPostCreated,
   compact = false,
@@ -31,6 +36,7 @@ export function PostComposer({
   const [content, setContent] = useState('');
   const [promotion, setPromotion] = useState<Promotion>('WWE');
   const [category, setCategory] = useState<PostCategory>(initialClipMode ? 'clip' : 'breaking');
+  const [selectedCommunityId, setSelectedCommunityId] = useState<string>(defaultCommunityId);
   const [clipUrl, setClipUrl] = useState('');
   const [clipType, setClipType] = useState<ClipType>('none');
   const [showLinkInput, setShowLinkInput] = useState(false);
@@ -39,6 +45,10 @@ export function PostComposer({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSelectedCommunityId(defaultCommunityId);
+  }, [defaultCommunityId]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -100,6 +110,8 @@ export function PostComposer({
       return;
     }
 
+    const targetCommunity = communities.find((c) => c.communityId === selectedCommunityId);
+
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -110,6 +122,8 @@ export function PostComposer({
         category,
         clipUrl,
         clipType,
+        communityId: targetCommunity?.communityId || '',
+        communityName: targetCommunity?.name || '',
       });
       setContent('');
       clearMedia();
@@ -152,7 +166,7 @@ export function PostComposer({
             className="w-full bg-transparent text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 text-base leading-relaxed resize-none focus:outline-none"
           />
 
-          {/* Promotion & Category Controls */}
+          {/* Promotion, Category & Community Controls */}
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <label className="sr-only" htmlFor="composer-promotion">
               الاتحاد
@@ -161,7 +175,7 @@ export function PostComposer({
               id="composer-promotion"
               value={promotion}
               onChange={(e) => setPromotion(e.target.value as Promotion)}
-              className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer"
+              className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[var(--app-accent)] cursor-pointer"
             >
               {PROMOTIONS.map((p) => (
                 <option key={p} value={p}>
@@ -177,7 +191,7 @@ export function PostComposer({
               id="composer-category"
               value={category}
               onChange={(e) => setCategory(e.target.value as PostCategory)}
-              className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer"
+              className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[var(--app-accent)] cursor-pointer"
             >
               {(Object.keys(CATEGORY_LABELS) as PostCategory[]).map((cat) => (
                 <option key={cat} value={cat}>
@@ -185,6 +199,25 @@ export function PostComposer({
                 </option>
               ))}
             </select>
+
+            {communities.length > 0 && (
+              <div className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900">
+                <Users className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" />
+                <select
+                  aria-label="المجتمع"
+                  value={selectedCommunityId}
+                  onChange={(e) => setSelectedCommunityId(e.target.value)}
+                  className="bg-transparent text-xs font-semibold text-zinc-800 dark:text-zinc-200 focus:outline-none cursor-pointer max-w-[150px]"
+                >
+                  <option value="">النشر للعامة</option>
+                  {communities.map((comm) => (
+                    <option key={comm.communityId} value={comm.communityId}>
+                      {comm.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Optional YouTube / Direct Video URL Input */}
@@ -201,7 +234,7 @@ export function PostComposer({
               <button
                 type="button"
                 onClick={handleApplyLink}
-                className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 إرفاق
               </button>
@@ -260,9 +293,9 @@ export function PostComposer({
                 className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 {uploading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                  <Loader2 className="w-4 h-4 animate-spin text-[var(--app-accent)]" />
                 ) : (
-                  <Upload className="w-4 h-4 text-red-500" />
+                  <Upload className="w-4 h-4 text-[var(--app-accent)]" />
                 )}
                 <span>{uploading ? 'جاري الرفع...' : 'رفع لقطة / صورة'}</span>
               </button>
@@ -294,7 +327,7 @@ export function PostComposer({
               <button
                 type="submit"
                 disabled={submitting || uploading || (!content.trim() && Boolean(profile))}
-                className="inline-flex items-center gap-2 min-h-[40px] px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 min-h-[40px] px-5 py-2 rounded-lg bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] disabled:opacity-50 text-[var(--app-accent-on)] text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {submitting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

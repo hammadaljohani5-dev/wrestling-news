@@ -16,8 +16,8 @@ android {
         applicationId = "studio.ai.wrestling_new"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.5.0"
+        versionCode = 16
+        versionName = "1.6.0"
 
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"quick-plating-46t0w\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyA3mef9rhbHVgCLkrO1__CF5OM3WNbaPM8\"")
@@ -25,7 +25,7 @@ android {
         buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"quick-plating-46t0w.firebasestorage.app\"")
         buildConfigField("String", "FIRESTORE_DB_ID", "\"ai-studio-8e02726f-8bcd-44e1-9ab1-3cb39308fe73\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"263511277567-ahi1mb30glrjn2r08h0ktqk5c3vec56e.apps.googleusercontent.com\"")
-        buildConfigField("String", "MEDIA_BASE_URL", "\"https://wrestling-new.ai.studio\"")
+        buildConfigField("String", "MEDIA_BASE_URL", "\"https://ais-pre-4zhpmoemvoo3pjw5z6ukq4-672458806024.europe-west2.run.app\"")
     }
 
     buildTypes {

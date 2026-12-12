@@ -30,7 +30,6 @@ import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.OAuthProvider
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -41,16 +40,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.net.UnknownHostException
-import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.WrestlingApplication
+import studio.ai.wrestling_new.data.AccountSyncResult
 import studio.ai.wrestling_new.data.ClipType
 import studio.ai.wrestling_new.data.Comment
+import studio.ai.wrestling_new.data.Community
 import studio.ai.wrestling_new.data.FeedFilterTab
 import studio.ai.wrestling_new.data.FirebaseRestAuthException
 import studio.ai.wrestling_new.data.NavTab
@@ -62,16 +62,27 @@ import studio.ai.wrestling_new.data.RestAuthSession
 import studio.ai.wrestling_new.data.UserInteractions
 import studio.ai.wrestling_new.data.WrestlingRepository
 import studio.ai.wrestling_new.data.parseVideoLink
+import studio.ai.wrestling_new.ui.theme.DEFAULT_ACCENT_COLOR_ARGB
+import java.net.UnknownHostException
+import java.security.MessageDigest
+import kotlin.math.max
 
 data class WrestlingUiState(
     val isDarkTheme: Boolean = true,
+    val accentColorArgb: Long = DEFAULT_ACCENT_COLOR_ARGB,
+    val showColorPickerDialog: Boolean = false,
     val authLoading: Boolean = false,
     val showAuthDialog: Boolean = false,
     val currentProfile: PublicProfile? = null,
+    val currentUserEmail: String = "",
+    val isEmailVerified: Boolean = false,
     val isAdmin: Boolean = false,
     val posts: List<Post> = emptyList(),
     val postsLoading: Boolean = true,
     val profiles: List<PublicProfile> = emptyList(),
+    val communities: List<Community> = emptyList(),
+    val communitiesLoading: Boolean = true,
+    val activeCommunityId: String? = null,
     val interactions: UserInteractions = UserInteractions(),
     val navTab: NavTab = NavTab.HOME,
     val feedTab: FeedFilterTab = FeedFilterTab.LATEST,
@@ -83,9 +94,14 @@ data class WrestlingUiState(
     val commentsLoading: Boolean = false,
     val showComposeSheet: Boolean = false,
     val composeClipMode: Boolean = false,
+    val composeCommunityId: String = "",
     val uploadingMedia: Boolean = false,
+    val uploadingAvatar: Boolean = false,
     val publishingPost: Boolean = false,
+    val creatingCommunity: Boolean = false,
     val seedingStarter: Boolean = false,
+    val seedingCommunities: Boolean = false,
+    val boostingFollowers: Boolean = false,
     val bannerMessage: String? = null,
     val authError: String? = null,
     val authNotice: String? = null,
@@ -103,6 +119,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(
         WrestlingUiState(
             isDarkTheme = prefs.getBoolean("dark_theme", true),
+            accentColorArgb = prefs.getLong("accent_color_argb", DEFAULT_ACCENT_COLOR_ARGB),
             appSha1 = readAppFingerprint(application, "SHA-1"),
             appSha256 = readAppFingerprint(application, "SHA-256")
         )
@@ -116,7 +133,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         if (user != null) {
-            if (_uiState.value.currentProfile?.uid == user.uid) return@AuthStateListener
+            if (_uiState.value.currentProfile?.uid == user.uid && _uiState.value.isAdmin) return@AuthStateListener
             accountSyncJob?.cancel()
             accountSyncJob = viewModelScope.launch {
                 syncSignedInUser(user)
@@ -126,6 +143,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     currentProfile = null,
+                    currentUserEmail = "",
+                    isEmailVerified = false,
                     isAdmin = false,
                     interactions = UserInteractions(),
                     pendingVerificationEmail = null
@@ -144,7 +163,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     private suspend fun syncUserAccount(
         uid: String,
-        ensureAccount: suspend () -> Pair<PublicProfile, Boolean>
+        ensureAccount: suspend () -> AccountSyncResult
     ) {
         _uiState.update { it.copy(authStep = "جاري تجهيز ملفك الشخصي...") }
         try {
@@ -155,12 +174,14 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                         runCatching { repository.fetchUserInteractions(uid) }
                             .getOrDefault(UserInteractions())
                     }
-                    val (profile, admin) = accountDeferred.await()
+                    val result = accountDeferred.await()
                     val interactions = interactionsDeferred.await()
                     _uiState.update {
                         it.copy(
-                            currentProfile = profile,
-                            isAdmin = admin,
+                            currentProfile = result.profile,
+                            currentUserEmail = result.email,
+                            isEmailVerified = result.emailVerified,
+                            isAdmin = result.isAdmin,
                             interactions = interactions,
                             showAuthDialog = false,
                             authLoading = false,
@@ -176,6 +197,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                         repository.triggerPostsRefresh()
                     }
                     refreshProfiles()
+                    refreshCommunities()
                 }
             }
         } catch (cancel: CancellationException) {
@@ -212,6 +234,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         }
         subscribeToPosts()
         refreshProfiles()
+        refreshCommunities()
     }
 
     override fun onCleared() {
@@ -267,8 +290,25 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun refreshProfiles() {
         viewModelScope.launch {
-            runCatching { repository.fetchPublicProfiles(30) }
+            runCatching { repository.fetchPublicProfiles(40) }
                 .onSuccess { list -> _uiState.update { it.copy(profiles = list) } }
+        }
+    }
+
+    fun refreshCommunities() {
+        viewModelScope.launch {
+            runCatching { repository.fetchCommunities() }
+                .onSuccess { list ->
+                    _uiState.update { it.copy(communities = list, communitiesLoading = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            communitiesLoading = false,
+                            bannerMessage = err.message ?: "تعذر تحميل المجتمعات."
+                        )
+                    }
+                }
         }
     }
 
@@ -278,24 +318,40 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(isDarkTheme = next) }
     }
 
+    fun openColorPicker() {
+        _uiState.update { it.copy(showColorPickerDialog = true) }
+    }
+
+    fun closeColorPicker() {
+        _uiState.update { it.copy(showColorPickerDialog = false) }
+    }
+
+    fun setAccentColor(argb: Long) {
+        prefs.edit().putLong("accent_color_argb", argb).apply()
+        _uiState.update { it.copy(accentColorArgb = argb, showColorPickerDialog = false) }
+    }
+
     fun clearBanner() {
         _uiState.update { it.copy(bannerMessage = null) }
     }
 
     fun setNavTab(tab: NavTab) {
-        if (tab == NavTab.PROFILE && _uiState.value.currentProfile == null) {
+        if ((tab == NavTab.PROFILE || tab == NavTab.BOOKMARKS) && _uiState.value.currentProfile == null) {
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
+        val ownUid = _uiState.value.currentProfile?.uid
         _uiState.update {
             it.copy(
                 navTab = tab,
-                viewedProfileId = if (tab == NavTab.PROFILE && it.viewedProfileId == null) {
-                    it.currentProfile?.uid
-                } else {
-                    it.viewedProfileId
-                }
+                viewedProfileId = if (tab == NavTab.PROFILE) ownUid else it.viewedProfileId,
+                activeCommunityId = if (tab == NavTab.COMMUNITIES) null else it.activeCommunityId
             )
+        }
+        if (tab == NavTab.PROFILE && ownUid != null) {
+            fetchAndSyncProfile(ownUid)
+        } else if (tab == NavTab.COMMUNITIES) {
+            refreshCommunities()
         }
     }
 
@@ -321,14 +377,56 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(viewedProfileId = uid, navTab = NavTab.PROFILE)
         }
+        fetchAndSyncProfile(uid)
     }
 
-    fun openCompose(clipMode: Boolean) {
+    private fun fetchAndSyncProfile(uid: String) {
+        viewModelScope.launch {
+            runCatching { repository.fetchPublicProfile(uid) }
+                .onSuccess { fetched ->
+                    if (fetched != null) {
+                        _uiState.update { state ->
+                            val existingIndex = state.profiles.indexOfFirst { it.uid == fetched.uid }
+                            val updatedProfiles = if (existingIndex >= 0) {
+                                state.profiles.map { if (it.uid == fetched.uid) fetched else it }
+                            } else {
+                                state.profiles + fetched
+                            }
+                            state.copy(
+                                profiles = updatedProfiles,
+                                currentProfile = if (state.currentProfile?.uid == fetched.uid) fetched else state.currentProfile
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun openCommunity(communityId: String) {
+        _uiState.update {
+            it.copy(navTab = NavTab.COMMUNITIES, activeCommunityId = communityId)
+        }
+    }
+
+    fun closeCommunity() {
+        _uiState.update { it.copy(activeCommunityId = null) }
+    }
+
+    fun openCompose(clipMode: Boolean, communityId: String = "") {
         if (_uiState.value.currentProfile == null) {
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
-        _uiState.update { it.copy(showComposeSheet = true, composeClipMode = clipMode) }
+        val targetCommunityId = communityId.ifBlank {
+            if (_uiState.value.navTab == NavTab.COMMUNITIES) _uiState.value.activeCommunityId.orEmpty() else ""
+        }
+        _uiState.update {
+            it.copy(
+                showComposeSheet = true,
+                composeClipMode = clipMode,
+                composeCommunityId = targetCommunityId
+            )
+        }
     }
 
     fun closeCompose() {
@@ -448,6 +546,52 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 if (!completed) {
                     _uiState.update { it.copy(authLoading = false, authStep = "") }
                 }
+            }
+        }
+    }
+
+    fun sendAdminEmailVerificationLink() {
+        viewModelScope.launch {
+            runCatching {
+                val fbUser = auth.currentUser
+                if (fbUser != null) {
+                    fbUser.sendEmailVerification().await()
+                } else {
+                    repository.restResendVerificationEmail()
+                }
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(bannerMessage = "تم إرسال رابط التفعيل إلى بريدك الإلكتروني. افتحه ثم اضغط «تحقق الآن».")
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(bannerMessage = mapEmailAuthError(err as? Exception ?: Exception(err))) }
+            }
+        }
+    }
+
+    fun refreshAdminVerificationStatus() {
+        viewModelScope.launch {
+            runCatching {
+                val fbUser = auth.currentUser
+                if (fbUser != null) {
+                    fbUser.reload().await()
+                    fbUser.getIdToken(true).await()
+                    syncSignedInUser(fbUser)
+                } else {
+                    val refreshed = repository.restVerifyEmailAndRefresh()
+                    if (refreshed != null) {
+                        syncRestSignedInUser(refreshed)
+                    }
+                }
+            }.onSuccess {
+                val msg = if (_uiState.value.isAdmin) {
+                    "تم تفعيل صلاحيات المشرف بنجاح!"
+                } else {
+                    "لم يتم تأكيد البريد الإلكتروني بعد. افتح رسالة التفعيل واضغط الرابط ثم أعد المحاولة."
+                }
+                _uiState.update { it.copy(bannerMessage = msg) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر التحقق من حالة الحساب.") }
             }
         }
     }
@@ -655,7 +799,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         authLoading = false,
                         authStep = "",
-                        authError = "تأخرت استجابة Google على هذا الجهاز. اضغط زر «الدخول عبر المتصفح (بديل سريع)» بالأسفل."
+                        authError = "تأخرت استجابة Google على هذا الجهاز."
                     )
                 } else {
                     it
@@ -692,7 +836,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 val idToken = account?.idToken
                 if (idToken.isNullOrBlank()) {
                     _uiState.update {
-                        it.copy(authError = "تعذر الحصول على رمز دخول Google. اضغط زر «الدخول عبر المتصفح (بديل سريع)».")
+                        it.copy(authError = "تعذر الحصول على رمز دخول Google.")
                     }
                     return@launch
                 }
@@ -713,14 +857,14 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     GoogleSignInStatusCodes.SIGN_IN_CANCELLED -> "تم إلغاء اختيار حساب Google."
                     CommonStatusCodes.NETWORK_ERROR -> "تعذر الاتصال بالإنترنت. تحقق من الشبكة وجرب مرة أخرى."
                     CommonStatusCodes.DEVELOPER_ERROR ->
-                        "خطأ ربط بصمة التطبيق (SHA-1) في Firebase (كود 10). استخدم زر «الدخول عبر المتصفح (بديل سريع)» بالأسفل."
+                        "خطأ ربط بصمة التطبيق (SHA-1) في Firebase (كود 10)."
                     else ->
-                        "لم يكتمل تسجيل الدخول عبر Google (كود ${apiEx.statusCode}). جرّب زر «الدخول عبر المتصفح (بديل سريع)»."
+                        "لم يكتمل تسجيل الدخول عبر Google (كود ${apiEx.statusCode})."
                 }
                 _uiState.update { it.copy(authError = msg) }
             } catch (_: TimeoutCancellationException) {
                 _uiState.update {
-                    it.copy(authError = "استغرق الاتصال بـ Firebase وقتاً طويلاً. جرّب «الدخول عبر المتصفح (بديل سريع)».")
+                    it.copy(authError = "استغرق الاتصال بـ Firebase وقتاً طويلاً.")
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -751,11 +895,14 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             var completed = false
             try {
                 val existingUser = auth.currentUser
-                if (existingUser != null) {
-                    accountSyncJob?.cancel()
-                    syncSignedInUser(existingUser)
-                    completed = true
-                    return@launch
+                if (existingUser != null && !_uiState.value.isAdmin) {
+                    // Only reuse if we weren't already logged in with unverified email trying to elevate
+                    if (existingUser.isEmailVerified) {
+                        accountSyncJob?.cancel()
+                        syncSignedInUser(existingUser)
+                        completed = true
+                        return@launch
+                    }
                 }
 
                 // Step 1: Try Firebase Browser OAuth (GenericIdpActivity) first
@@ -784,7 +931,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
 
-                // Step 2: Rescue fallback via native Credential Manager (only if OAuth didn't succeed)
+                // Step 2: Rescue fallback via native Credential Manager
                 val rawOauth = oauthErr?.localizedMessage.orEmpty()
                 if (!rawOauth.contains("headful", ignoreCase = true)) {
                     _uiState.update {
@@ -807,15 +954,15 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     val friendly = when {
                         rawOauth.contains("certificate hash", ignoreCase = true) ||
                             rawOauth.contains("INVALID_CERT_HASH", ignoreCase = true) ->
-                            "بصمة التطبيق (SHA-1) غير مسجّلة أو غير مطابقة في Firebase للتطبيق (studio.ai.wrestling_new). انسخ البصمة بالأسفل وأضفها في إعدادات التطبيق داخل Firebase ثم اضغط حفظ."
+                            "بصمة التطبيق (SHA-1) غير مسجّلة أو غير مطابقة في Firebase للتطبيق (studio.ai.wrestling_new)."
                         rawOauth.contains("canceled", ignoreCase = true) ||
                             rawOauth.contains("cancelled", ignoreCase = true) ->
-                            "لم يكتمل تسجيل الدخول عبر المتصفح. إذا ظهرت صفحة خطأ في المتصفح جرّب بيانات الجوال (4G/5G) أو إيقاف DNS الخاص ثم أعد المحاولة."
+                            "لم يكتمل تسجيل الدخول عبر المتصفح. يمكنك الدخول بالبريد الإلكتروني أو المحاولة مجدداً."
                         rawOauth.contains("headful", ignoreCase = true) ->
                             "نافذة تسجيل الدخول مفتوحة بالفعل، أكمل تسجيل الدخول أو أعد المحاولة بعد لحظة."
                         rawOauth.contains("network", ignoreCase = true) ||
                             rawOauth.contains("resolve host", ignoreCase = true) ->
-                            "تعذر الاتصال بخادم المصادقة من هذه الشبكة. جرّب التبديل إلى بيانات الجوال (4G/5G) أو إيقاف DNS الخاص."
+                            "تعذر الاتصال بخادم المصادقة من هذه الشبكة. جرّب التبديل إلى بيانات الجوال."
                         rawOauth.isNotBlank() ->
                             "تعذر تسجيل الدخول: $rawOauth"
                         else ->
@@ -896,82 +1043,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun signInWithGoogle(activityContext: Context) {
-        signInJob?.cancel()
-        signInJob = viewModelScope.launch {
-            _uiState.update { it.copy(authLoading = true, authError = null, bannerMessage = null) }
-            val hostContext = activityContext.findActivity() ?: activityContext
-            try {
-                val credentialManager = CredentialManager.create(hostContext)
-                val signInOption = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID)
-                    .build()
-                val primaryRequest = GetCredentialRequest.Builder()
-                    .addCredentialOption(signInOption)
-                    .build()
-
-                val result = try {
-                    withTimeout(25_000L) {
-                        credentialManager.getCredential(
-                            context = hostContext,
-                            request = primaryRequest
-                        )
-                    }
-                } catch (_: NoCredentialException) {
-                    val fallbackOption = GetGoogleIdOption.Builder()
-                        .setFilterByAuthorizedAccounts(false)
-                        .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
-                        .setAutoSelectEnabled(false)
-                        .build()
-                    val fallbackRequest = GetCredentialRequest.Builder()
-                        .addCredentialOption(fallbackOption)
-                        .build()
-                    withTimeout(20_000L) {
-                        credentialManager.getCredential(
-                            context = hostContext,
-                            request = fallbackRequest
-                        )
-                    }
-                }
-
-                val cred = result.credential
-                if (cred is CustomCredential &&
-                    cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-                ) {
-                    val googleTokenCred = GoogleIdTokenCredential.createFrom(cred.data)
-                    val firebaseCred = GoogleAuthProvider.getCredential(googleTokenCred.idToken, null)
-                    val authResult = withTimeout(15_000L) {
-                        auth.signInWithCredential(firebaseCred).await()
-                    }
-                    val signedInUser = authResult.user ?: auth.currentUser
-                    if (signedInUser != null) {
-                        accountSyncJob?.cancel()
-                        syncSignedInUser(signedInUser)
-                    } else {
-                        _uiState.update { it.copy(authError = "تعذر إتمام المصادقة مع Firebase.") }
-                    }
-                } else {
-                    _uiState.update { it.copy(authError = "تعذر الحصول على رمز دخول Google.") }
-                }
-            } catch (_: GetCredentialCancellationException) {
-                _uiState.update { it.copy(authError = "تم إلغاء اختيار حساب Google.") }
-            } catch (_: TimeoutCancellationException) {
-                _uiState.update {
-                    it.copy(
-                        authError = "استغرق الاتصال بخدمات Google وقتاً طويلاً. تأكد من الإنترنت وجرّب مرة أخرى."
-                    )
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (err: Exception) {
-                val detail = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
-                _uiState.update {
-                    it.copy(
-                        authError = "لم يكتمل تسجيل الدخول عبر Google. تأكد من تفعيل Google في Firebase Authentication ومطابقة بصمة SHA-1.\n\nالتفاصيل: $detail"
-                    )
-                }
-            } finally {
-                _uiState.update { it.copy(authLoading = false) }
-            }
-        }
+        signInWithGoogleSmart(activityContext)
     }
 
     fun signOut() {
@@ -981,6 +1053,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             val base = it.copy(
                 currentProfile = null,
+                currentUserEmail = "",
+                isEmailVerified = false,
                 isAdmin = false,
                 interactions = UserInteractions(),
                 pendingVerificationEmail = null
@@ -1003,7 +1077,15 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         val prev = _uiState.value.interactions
         val liked = prev.likedIds.contains(post.postId)
         val nextLiked = if (liked) prev.likedIds - post.postId else prev.likedIds + post.postId
-        _uiState.update { it.copy(interactions = prev.copy(likedIds = nextLiked)) }
+        val delta = if (liked) -1L else 1L
+        _uiState.update { state ->
+            state.copy(
+                interactions = prev.copy(likedIds = nextLiked),
+                posts = state.posts.map { p ->
+                    if (p.postId == post.postId) p.copy(likesCount = max(0L, p.likesCount + delta)) else p
+                }
+            )
+        }
 
         viewModelScope.launch {
             runCatching { repository.toggleLike(post.postId, profile.uid, liked) }
@@ -1026,7 +1108,15 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         val prev = _uiState.value.interactions
         val reposted = prev.repostedIds.contains(post.postId)
         val nextReposted = if (reposted) prev.repostedIds - post.postId else prev.repostedIds + post.postId
-        _uiState.update { it.copy(interactions = prev.copy(repostedIds = nextReposted)) }
+        val delta = if (reposted) -1L else 1L
+        _uiState.update { state ->
+            state.copy(
+                interactions = prev.copy(repostedIds = nextReposted),
+                posts = state.posts.map { p ->
+                    if (p.postId == post.postId) p.copy(repostsCount = max(0L, p.repostsCount + delta)) else p
+                }
+            )
+        }
 
         viewModelScope.launch {
             runCatching { repository.toggleRepost(post.postId, profile.uid, reposted) }
@@ -1068,6 +1158,20 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         val uid = _uiState.value.currentProfile?.uid ?: return
         viewModelScope.launch {
             runCatching { repository.deletePost(post, uid) }
+                .onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            posts = state.posts.filterNot { it.postId == post.postId },
+                            communities = if (post.communityId.isNotBlank()) {
+                                state.communities.map { c ->
+                                    if (c.communityId == post.communityId) {
+                                        c.copy(postsCount = max(0L, c.postsCount - 1L))
+                                    } else c
+                                }
+                            } else state.communities
+                        )
+                    }
+                }
                 .onFailure { err ->
                     _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر حذف المنشور.") }
                 }
@@ -1093,7 +1197,23 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         val prev = _uiState.value.interactions
         val following = prev.followingIds.contains(targetUid)
         val nextFollowing = if (following) prev.followingIds - targetUid else prev.followingIds + targetUid
-        _uiState.update { it.copy(interactions = prev.copy(followingIds = nextFollowing)) }
+        val delta = if (following) -1L else 1L
+
+        _uiState.update { state ->
+            state.copy(
+                interactions = prev.copy(followingIds = nextFollowing),
+                currentProfile = state.currentProfile?.let {
+                    it.copy(followingCount = max(0L, it.followingCount + delta))
+                },
+                profiles = state.profiles.map { p ->
+                    when (p.uid) {
+                        targetUid -> p.copy(followersCount = max(0L, p.followersCount + delta))
+                        profile.uid -> p.copy(followingCount = max(0L, p.followingCount + delta))
+                        else -> p
+                    }
+                }
+            )
+        }
 
         viewModelScope.launch {
             runCatching {
@@ -1107,6 +1227,193 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             }
+        }
+    }
+
+    fun boostFollowers(targetUid: String, delta: Long) {
+        if (!_uiState.value.isAdmin) {
+            _uiState.update { it.copy(bannerMessage = "هذه الصلاحية مخصصة لحساب المشرف فقط.") }
+            return
+        }
+        val currentTarget = _uiState.value.profiles.firstOrNull { it.uid == targetUid }
+            ?: if (_uiState.value.currentProfile?.uid == targetUid) _uiState.value.currentProfile else null
+        val currentCount = currentTarget?.followersCount ?: 0L
+        setExactFollowers(targetUid, max(0L, currentCount + delta))
+    }
+
+    fun setExactFollowers(targetUid: String, exactCount: Long) {
+        if (!_uiState.value.isAdmin) {
+            _uiState.update { it.copy(bannerMessage = "هذه الصلاحية مخصصة لحساب المشرف فقط.") }
+            return
+        }
+        val safeTarget = max(0L, exactCount)
+        viewModelScope.launch {
+            _uiState.update { it.copy(boostingFollowers = true, bannerMessage = null) }
+            runCatching { repository.updateProfileFollowers(targetUid, safeTarget) }
+                .onSuccess { updated ->
+                    _uiState.update { state ->
+                        val nextProfile = updated ?: state.profiles.firstOrNull { it.uid == targetUid }?.copy(followersCount = safeTarget)
+                        state.copy(
+                            boostingFollowers = false,
+                            currentProfile = if (state.currentProfile?.uid == targetUid) {
+                                updated ?: state.currentProfile.copy(followersCount = safeTarget)
+                            } else state.currentProfile,
+                            profiles = if (state.profiles.any { it.uid == targetUid }) {
+                                state.profiles.map { p ->
+                                    if (p.uid == targetUid) (nextProfile ?: p.copy(followersCount = safeTarget)) else p
+                                }
+                            } else if (nextProfile != null) {
+                                state.profiles + nextProfile
+                            } else state.profiles,
+                            bannerMessage = "تم تحديث عدد المتابعين إلى $safeTarget بنجاح."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            boostingFollowers = false,
+                            bannerMessage = err.message ?: "تعذر تعديل عدد المتابعين."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun toggleVerifyUser(targetUid: String, currentlyVerified: Boolean) {
+        if (!_uiState.value.isAdmin) return
+        val next = !currentlyVerified
+        viewModelScope.launch {
+            runCatching { repository.toggleVerifyUser(targetUid, next) }
+                .onSuccess { updated ->
+                    _uiState.update { state ->
+                        state.copy(
+                            currentProfile = if (state.currentProfile?.uid == targetUid) {
+                                updated ?: state.currentProfile.copy(isVerified = next)
+                            } else state.currentProfile,
+                            profiles = state.profiles.map { p ->
+                                if (p.uid == targetUid) (updated ?: p.copy(isVerified = next)) else p
+                            },
+                            posts = state.posts.map { post ->
+                                if (post.authorId == targetUid) post.copy(authorVerified = next) else post
+                            },
+                            bannerMessage = if (next) "تم توثيق الحساب بالشارة الذهبية." else "تم إلغاء توثيق الحساب."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تحديث التوثيق.") }
+                }
+        }
+    }
+
+    fun createCommunity(
+        name: String,
+        description: String,
+        promotion: String,
+        accentColor: String,
+        onCreated: () -> Unit
+    ) {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(creatingCommunity = true, bannerMessage = null) }
+            runCatching {
+                repository.createCommunity(profile, name, description, promotion, accentColor)
+            }.onSuccess { created ->
+                _uiState.update { state ->
+                    state.copy(
+                        creatingCommunity = false,
+                        communities = listOf(created) + state.communities,
+                        interactions = state.interactions.copy(
+                            joinedCommunityIds = state.interactions.joinedCommunityIds + created.communityId
+                        ),
+                        activeCommunityId = created.communityId,
+                        bannerMessage = "تم إنشاء مجتمع «${created.name}» بنجاح!"
+                    )
+                }
+                onCreated()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        creatingCommunity = false,
+                        bannerMessage = err.message ?: "تعذر إنشاء المجتمع."
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleJoinCommunity(communityId: String) {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        val prevInteractions = _uiState.value.interactions
+        val prevCommunities = _uiState.value.communities
+        val currentlyJoined = prevInteractions.joinedCommunityIds.contains(communityId)
+        val nextJoined = if (currentlyJoined) {
+            prevInteractions.joinedCommunityIds - communityId
+        } else {
+            prevInteractions.joinedCommunityIds + communityId
+        }
+        val delta = if (currentlyJoined) -1L else 1L
+
+        _uiState.update { state ->
+            state.copy(
+                interactions = prevInteractions.copy(joinedCommunityIds = nextJoined),
+                communities = state.communities.map { c ->
+                    if (c.communityId == communityId) {
+                        c.copy(membersCount = max(0L, c.membersCount + delta))
+                    } else c
+                }
+            )
+        }
+
+        viewModelScope.launch {
+            runCatching { repository.toggleJoinCommunity(profile.uid, communityId, currentlyJoined) }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            interactions = prevInteractions,
+                            communities = prevCommunities,
+                            bannerMessage = err.message ?: "تعذر تحديث عضوية المجتمع."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun seedStarterCommunities() {
+        val profile = _uiState.value.currentProfile ?: run {
+            openAuthDialog()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(seedingCommunities = true, bannerMessage = null) }
+            runCatching { repository.publishStarterCommunities(profile) }
+                .onSuccess { createdList ->
+                    _uiState.update { state ->
+                        val newIds = createdList.map { it.communityId }.toSet()
+                        state.copy(
+                            seedingCommunities = false,
+                            interactions = state.interactions.copy(
+                                joinedCommunityIds = state.interactions.joinedCommunityIds + newIds
+                            )
+                        )
+                    }
+                    refreshCommunities()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            seedingCommunities = false,
+                            bannerMessage = err.message ?: "تعذر إضافة المجتمعات الافتتاحية."
+                        )
+                    }
+                }
         }
     }
 
@@ -1173,9 +1480,23 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 val (url, type) = repository.uploadMediaClip(context, uri)
                 onResult(url, type)
             } catch (err: Exception) {
-                _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر رفع الملف.") }
+                _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر معالجة أو رفع الملف.") }
             } finally {
                 _uiState.update { it.copy(uploadingMedia = false) }
+            }
+        }
+    }
+
+    fun uploadAvatar(context: Context, uri: Uri, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(uploadingAvatar = true, bannerMessage = null) }
+            try {
+                val dataUri = repository.uploadAvatar(context, uri)
+                onResult(dataUri)
+            } catch (err: Exception) {
+                _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تجهيز صورة الملف الشخصي.") }
+            } finally {
+                _uiState.update { it.copy(uploadingAvatar = false) }
             }
         }
     }
@@ -1186,7 +1507,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         category: PostCategory,
         rawVideoLink: String,
         uploadedUrl: String,
-        uploadedType: ClipType
+        uploadedType: ClipType,
+        communityId: String = ""
     ) {
         val profile = _uiState.value.currentProfile ?: run {
             openAuthDialog()
@@ -1210,6 +1532,13 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             finalType = ClipType.NONE
         }
 
+        val cleanCommId = communityId.trim()
+        val commName = if (cleanCommId.isNotEmpty()) {
+            _uiState.value.communities.firstOrNull { it.communityId == cleanCommId }?.name.orEmpty()
+        } else {
+            ""
+        }
+
         viewModelScope.launch {
             _uiState.update { it.copy(publishingPost = true, bannerMessage = null) }
             try {
@@ -1219,9 +1548,20 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     promotion = promotion,
                     category = category,
                     clipUrl = finalUrl,
-                    clipType = finalType
+                    clipType = finalType,
+                    communityId = cleanCommId,
+                    communityName = commName
                 )
-                _uiState.update { it.copy(showComposeSheet = false) }
+                _uiState.update { state ->
+                    state.copy(
+                        showComposeSheet = false,
+                        communities = if (cleanCommId.isNotEmpty()) {
+                            state.communities.map { c ->
+                                if (c.communityId == cleanCommId) c.copy(postsCount = c.postsCount + 1L) else c
+                            }
+                        } else state.communities
+                    )
+                }
             } catch (err: Exception) {
                 _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر نشر المشاركة.") }
             } finally {
@@ -1249,7 +1589,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         displayName: String,
         handle: String,
         bio: String,
-        favoritePromotion: String
+        favoritePromotion: String,
+        avatarUrl: String
     ) {
         val profile = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
@@ -1260,13 +1601,23 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     handle = handle,
                     bio = bio,
                     favoritePromotion = favoritePromotion,
-                    avatarUrl = profile.avatarUrl
+                    avatarUrl = avatarUrl
                 )
             }.onSuccess { updated ->
                 _uiState.update { state ->
                     state.copy(
                         currentProfile = updated,
-                        profiles = state.profiles.map { if (it.uid == updated.uid) updated else it }
+                        profiles = state.profiles.map { if (it.uid == updated.uid) updated else it },
+                        posts = state.posts.map { post ->
+                            if (post.authorId == updated.uid) {
+                                post.copy(
+                                    authorName = updated.displayName,
+                                    authorHandle = updated.handle,
+                                    authorAvatar = updated.avatarUrl
+                                )
+                            } else post
+                        },
+                        bannerMessage = "تم حفظ تحديثات الملف الشخصي بنجاح."
                     )
                 }
             }.onFailure { err ->

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
@@ -48,24 +49,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import studio.ai.wrestling_new.data.ClipType
 import studio.ai.wrestling_new.data.Comment
+import studio.ai.wrestling_new.data.Community
 import studio.ai.wrestling_new.data.Post
 import studio.ai.wrestling_new.data.PostCategory
 import studio.ai.wrestling_new.data.PromotionFilter
 import studio.ai.wrestling_new.data.PublicProfile
 import studio.ai.wrestling_new.data.WrestlingLimits
 import studio.ai.wrestling_new.data.formatRelativeTimeAr
-import studio.ai.wrestling_new.ui.theme.CrimsonAccent
+import studio.ai.wrestling_new.ui.theme.appAccent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComposePostSheet(
     initialClipMode: Boolean,
+    initialCommunityId: String = "",
+    communities: List<Community> = emptyList(),
     uploadingMedia: Boolean,
     publishingPost: Boolean,
     onDismiss: () -> Unit,
@@ -76,9 +79,11 @@ fun ComposePostSheet(
         category: PostCategory,
         rawVideoLink: String,
         uploadedUrl: String,
-        uploadedType: ClipType
+        uploadedType: ClipType,
+        communityId: String
     ) -> Unit
 ) {
+    val accent = MaterialTheme.appAccent
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -87,6 +92,7 @@ fun ComposePostSheet(
     var selectedCategory by remember {
         mutableStateOf(if (initialClipMode) PostCategory.CLIP else PostCategory.BREAKING)
     }
+    var selectedCommunityId by remember(initialCommunityId) { mutableStateOf(initialCommunityId) }
     var showLinkField by remember { mutableStateOf(false) }
     var rawLink by remember { mutableStateOf("") }
     var uploadedUrl by remember { mutableStateOf("") }
@@ -119,7 +125,7 @@ fun ComposePostSheet(
                 .imePadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -146,6 +152,61 @@ fun ComposePostSheet(
                 shape = RoundedCornerShape(14.dp)
             )
 
+            if (communities.isNotEmpty()) {
+                Text(
+                    text = "النشر في مجتمع (اختياري)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    Surface(
+                        onClick = { selectedCommunityId = "" },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selectedCommunityId.isBlank()) accent.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 0.dp
+                    ) {
+                        Text(
+                            text = "العام (الجميع)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selectedCommunityId.isBlank()) accent.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                    communities.forEach { comm ->
+                        val active = selectedCommunityId == comm.communityId
+                        Surface(
+                            onClick = { selectedCommunityId = comm.communityId },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) accent.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            tonalElevation = 0.dp
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Groups,
+                                    contentDescription = null,
+                                    tint = if (active) accent.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = comm.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) accent.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Text(
                 text = "الاتحاد",
                 style = MaterialTheme.typography.labelMedium,
@@ -160,13 +221,13 @@ fun ComposePostSheet(
                     Surface(
                         onClick = { selectedPromo = promo.wireValue },
                         shape = RoundedCornerShape(8.dp),
-                        color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (active) accent.primary else MaterialTheme.colorScheme.surfaceVariant,
                         tonalElevation = 0.dp
                     ) {
                         Text(
                             text = promo.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (active) accent.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
@@ -188,13 +249,13 @@ fun ComposePostSheet(
                     Surface(
                         onClick = { selectedCategory = cat },
                         shape = RoundedCornerShape(8.dp),
-                        color = if (active) CrimsonAccent else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (active) accent.primary else MaterialTheme.colorScheme.surfaceVariant,
                         tonalElevation = 0.dp
                     ) {
                         Text(
                             text = cat.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (active) accent.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
@@ -212,12 +273,12 @@ fun ComposePostSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     if (uploadingMedia) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.primary)
                     } else {
                         Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Text(if (uploadingMedia) "جاري الرفع..." else "رفع فيديو / صورة", maxLines = 1)
+                    Text(if (uploadingMedia) "جاري التجهيز..." else "رفع صورة / فيديو", maxLines = 1)
                 }
 
                 OutlinedButton(
@@ -235,7 +296,7 @@ fun ComposePostSheet(
                 OutlinedTextField(
                     value = rawLink,
                     onValueChange = { rawLink = it.take(WrestlingLimits.MAX_CLIP_URL) },
-                    label = { Text("رابط يوتيوب أو رابط فيديو مباشر") },
+                    label = { Text("رابط يوتيوب أو رابط فيديو/صورة مباشر") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -251,14 +312,14 @@ fun ComposePostSheet(
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = "تم إرفاق ملف بنجاح",
+                        text = "تم إرفاق الملف بنجاح",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "إزالة",
                         style = MaterialTheme.typography.labelMedium,
-                        color = CrimsonAccent,
+                        color = accent.bright,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable {
                             uploadedUrl = ""
@@ -286,16 +347,20 @@ fun ComposePostSheet(
                             selectedCategory,
                             rawLink,
                             uploadedUrl,
-                            uploadedType
+                            uploadedType,
+                            selectedCommunityId
                         )
                     },
                     enabled = content.isNotBlank() && !uploadingMedia && !publishingPost,
-                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.primary,
+                        contentColor = accent.onPrimary
+                    ),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     if (publishingPost) {
                         CircularProgressIndicator(
-                            color = Color.White,
+                            color = accent.onPrimary,
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp
                         )
@@ -322,6 +387,7 @@ fun CommentsBottomSheet(
     onSendComment: (String) -> Unit,
     onDeleteComment: (Comment) -> Unit
 ) {
+    val accent = MaterialTheme.appAccent
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draft by remember { mutableStateOf("") }
 
@@ -379,7 +445,7 @@ fun CommentsBottomSheet(
                     Text(
                         text = "@${post.authorHandle} · ${post.promotion}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = CrimsonAccent
+                        color = accent.bright
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -400,7 +466,7 @@ fun CommentsBottomSheet(
                         .height(140.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = CrimsonAccent)
+                    CircularProgressIndicator(color = accent.primary)
                 }
             } else if (comments.isEmpty()) {
                 Box(
@@ -456,7 +522,7 @@ fun CommentsBottomSheet(
                                     Icon(
                                         imageVector = Icons.Filled.Delete,
                                         contentDescription = "حذف",
-                                        tint = CrimsonAccent,
+                                        tint = accent.bright,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -491,11 +557,16 @@ fun CommentsBottomSheet(
                         val text = draft.trim()
                         if (text.isNotEmpty()) {
                             onSendComment(text)
-                            draft = ""
+                            if (currentProfile != null) {
+                                draft = ""
+                            }
                         }
                     },
                     enabled = draft.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.primary,
+                        contentColor = accent.onPrimary
+                    ),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "إرسال", modifier = Modifier.size(18.dp))

@@ -1,17 +1,23 @@
 package studio.ai.wrestling_new.ui.components
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -30,13 +36,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -65,6 +77,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -84,22 +97,34 @@ import studio.ai.wrestling_new.data.Post
 import studio.ai.wrestling_new.data.PublicProfile
 import studio.ai.wrestling_new.data.UserInteractions
 import studio.ai.wrestling_new.data.WrestlingLimits
+import studio.ai.wrestling_new.data.formatCountAr
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
-import studio.ai.wrestling_new.ui.theme.CrimsonAccent
-import studio.ai.wrestling_new.ui.theme.CrimsonBright
 import studio.ai.wrestling_new.ui.theme.EmeraldAction
+import studio.ai.wrestling_new.ui.theme.appAccent
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     viewedProfile: PublicProfile,
     currentProfile: PublicProfile?,
+    currentUserEmail: String = "",
     isAdmin: Boolean,
     isFollowing: Boolean,
+    uploadingAvatar: Boolean = false,
+    boostingFollowers: Boolean = false,
     posts: List<Post>,
     interactions: UserInteractions,
     onBack: () -> Unit,
     onToggleFollow: (String) -> Unit,
-    onUpdateProfile: (displayName: String, handle: String, bio: String, favoritePromotion: String) -> Unit,
+    onUpdateProfile: (displayName: String, handle: String, bio: String, favoritePromotion: String, avatarUrl: String) -> Unit,
+    onUploadAvatar: (Context, Uri, (String) -> Unit) -> Unit,
+    onBoostFollowers: (targetUid: String, delta: Long) -> Unit,
+    onSetExactFollowers: (targetUid: String, exactCount: Long) -> Unit,
+    onToggleVerifyUser: (targetUid: String, currentlyVerified: Boolean) -> Unit,
+    onOpenColorPicker: () -> Unit,
+    onSendAdminVerification: () -> Unit,
+    onRefreshAdminStatus: () -> Unit,
+    onSwitchToGoogle: () -> Unit,
     onSignOut: () -> Unit,
     onLike: (Post) -> Unit,
     onRepost: (Post) -> Unit,
@@ -108,23 +133,46 @@ fun ProfileScreen(
     onSelectAuthor: (String) -> Unit,
     onSelectHashtag: (String) -> Unit,
     onDelete: (Post) -> Unit,
-    onTogglePin: (Post) -> Unit
+    onTogglePin: (Post) -> Unit,
+    onSelectCommunity: (String) -> Unit = {}
 ) {
+    val accent = MaterialTheme.appAccent
+    val context = LocalContext.current
     val isOwn = currentProfile?.uid == viewedProfile.uid
     val userPosts = remember(posts, viewedProfile.uid) {
         posts.filter { it.authorId == viewedProfile.uid }
     }
-    var subTab by remember { mutableStateOf("posts") }
-    val visiblePosts = remember(userPosts, subTab) {
-        if (subTab == "clips") {
-            userPosts.filter { it.clipType != "none" && it.clipUrl.isNotBlank() }
-        } else {
-            userPosts
+    var subTab by remember(viewedProfile.uid) { mutableStateOf("posts") }
+    val visiblePosts = remember(userPosts, posts, interactions.bookmarkedIds, subTab) {
+        when (subTab) {
+            "clips" -> userPosts.filter { it.clipType != "none" && it.clipUrl.isNotBlank() }
+            "bookmarks" -> posts.filter { interactions.bookmarkedIds.contains(it.postId) }
+            else -> userPosts
         }
     }
     var showEditDialog by remember { mutableStateOf(false) }
+    var customFollowersText by remember(viewedProfile.uid) { mutableStateOf("") }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    val quickAvatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null && isOwn) {
+            onUploadAvatar(context, uri) { dataUri ->
+                onUpdateProfile(
+                    viewedProfile.displayName,
+                    viewedProfile.handle,
+                    viewedProfile.bio,
+                    viewedProfile.favoritePromotion,
+                    dataUri
+                )
+            }
+        }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 88.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         item {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -157,12 +205,21 @@ fun ProfileScreen(
                     }
                 }
                 if (isOwn) {
-                    IconButton(onClick = onSignOut) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "تسجيل الخروج",
-                            tint = CrimsonBright
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onOpenColorPicker) {
+                            Icon(
+                                imageVector = Icons.Filled.Palette,
+                                contentDescription = "لون التطبيق",
+                                tint = accent.bright
+                            )
+                        }
+                        IconButton(onClick = onSignOut) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "تسجيل الخروج",
+                                tint = accent.bright
+                            )
+                        }
                     }
                 }
             }
@@ -173,24 +230,25 @@ fun ProfileScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(156.dp)
+                    .height(150.dp)
                     .background(Color(0xFF18181B))
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.arena_hero_banner),
                     contentDescription = "حلبة المصارعة",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxWidth().height(150.dp)
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .height(150.dp)
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color.Transparent,
                                     Color.Black.copy(alpha = 0.25f),
-                                    Color.Black.copy(alpha = 0.75f)
+                                    Color.Black.copy(alpha = 0.78f)
                                 )
                             )
                         )
@@ -204,7 +262,7 @@ fun ProfileScreen(
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.background)
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 16.dp)
+                    .padding(bottom = 14.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.Bottom,
@@ -214,37 +272,91 @@ fun ProfileScreen(
                     Box(
                         modifier = Modifier
                             .offset(y = (-34).dp)
-                            .size(80.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(4.dp)
+                            .size(82.dp)
                     ) {
-                        UserAvatar(
-                            avatarUrl = viewedProfile.avatarUrl,
-                            displayName = viewedProfile.displayName,
-                            sizeDp = 72
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(82.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.background)
+                                .padding(4.dp)
+                                .then(
+                                    if (isOwn) {
+                                        Modifier.clickable(enabled = !uploadingAvatar) {
+                                            quickAvatarPicker.launch("image/*")
+                                        }
+                                    } else Modifier
+                                )
+                        ) {
+                            UserAvatar(
+                                avatarUrl = viewedProfile.avatarUrl,
+                                displayName = viewedProfile.displayName,
+                                sizeDp = 74
+                            )
+                        }
+                        if (isOwn) {
+                            Surface(
+                                onClick = { if (!uploadingAvatar) quickAvatarPicker.launch("image/*") },
+                                shape = CircleShape,
+                                color = accent.primary,
+                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.background),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .size(28.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (uploadingAvatar) {
+                                        CircularProgressIndicator(
+                                            color = accent.onPrimary,
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.CameraAlt,
+                                            contentDescription = "تغيير الصورة",
+                                            tint = accent.onPrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (isOwn) {
-                        OutlinedButton(
-                            onClick = { showEditDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(top = 10.dp)
                         ) {
-                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("تعديل الملف", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            OutlinedButton(
+                                onClick = onOpenColorPicker,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.5f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Filled.Palette, contentDescription = null, tint = accent.bright, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("اللون", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accent.bright)
+                            }
+                            OutlinedButton(
+                                onClick = { showEditDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("تعديل الملف", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     } else {
                         Button(
                             onClick = { onToggleFollow(viewedProfile.uid) },
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFollowing) MaterialTheme.colorScheme.surfaceVariant else CrimsonAccent,
-                                contentColor = if (isFollowing) MaterialTheme.colorScheme.onSurface else Color.White
+                                containerColor = if (isFollowing) MaterialTheme.colorScheme.surfaceVariant else accent.primary,
+                                contentColor = if (isFollowing) MaterialTheme.colorScheme.onSurface else accent.onPrimary
                             ),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             modifier = Modifier.padding(top = 10.dp)
@@ -262,7 +374,7 @@ fun ProfileScreen(
                     }
                 }
 
-                Column(modifier = Modifier.offset(y = (-18).dp)) {
+                Column(modifier = Modifier.offset(y = (-16).dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = viewedProfile.displayName,
@@ -306,7 +418,7 @@ fun ProfileScreen(
                             text = if (viewedProfile.favoritePromotion == "ALL") "الكل" else viewedProfile.favoritePromotion,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = CrimsonBright
+                            color = accent.bright
                         )
                     }
 
@@ -323,13 +435,13 @@ fun ProfileScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(
-                            text = "${viewedProfile.followingCount} يتابع",
+                            text = "${formatCountAr(viewedProfile.followingCount)} يتابع",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${viewedProfile.followersCount} متابع",
+                            text = "${formatCountAr(viewedProfile.followersCount)} متابع",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -341,14 +453,218 @@ fun ProfileScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+
+                    if (isAdmin) {
+                        Spacer(Modifier.height(14.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ChampionshipGold.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, ChampionshipGold.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AdminPanelSettings,
+                                            contentDescription = null,
+                                            tint = ChampionshipGold,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (isOwn) "صلاحيات المشرف — زيادة المتابعين والتوثيق" else "لوحة المشرف لهذا الحساب",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ChampionshipGold
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { onToggleVerifyUser(viewedProfile.uid, viewedProfile.isVerified) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (viewedProfile.isVerified) ChampionshipGold else MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = if (viewedProfile.isVerified) "موثق ✓" else "توثيق الحساب",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (viewedProfile.isVerified) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = "المتابعون الحاليون: ${viewedProfile.followersCount}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        100L to "+100",
+                                        500L to "+500",
+                                        1000L to "+1,000",
+                                        10000L to "+10,000",
+                                        -100L to "-100"
+                                    ).forEach { (delta, label) ->
+                                        Surface(
+                                            onClick = {
+                                                if (!boostingFollowers) {
+                                                    onBoostFollowers(viewedProfile.uid, delta)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (delta > 0) accent.primary else MaterialTheme.colorScheme.surfaceVariant
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                if (delta > 0) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.GroupAdd,
+                                                        contentDescription = null,
+                                                        tint = accent.onPrimary,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                }
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (delta > 0) accent.onPrimary else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = customFollowersText,
+                                        onValueChange = { raw ->
+                                            customFollowersText = raw.filter { it.isDigit() }.take(9)
+                                        },
+                                        placeholder = { Text("تعيين عدد مخصص", fontSize = 12.sp) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val parsed = customFollowersText.toLongOrNull()
+                                            if (parsed != null && !boostingFollowers) {
+                                                onSetExactFollowers(viewedProfile.uid, parsed)
+                                                customFollowersText = ""
+                                            }
+                                        },
+                                        enabled = customFollowersText.isNotBlank() && !boostingFollowers,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ChampionshipGold,
+                                            contentColor = Color.Black
+                                        ),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = if (boostingFollowers) "..." else "تعيين",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (isOwn && currentUserEmail.equals(WrestlingLimits.ADMIN_EMAIL, ignoreCase = true)) {
+                        Spacer(Modifier.height(14.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ChampionshipGold.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, ChampionshipGold.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Text(
+                                    text = "تفعيل صلاحيات المشرف (زيادة المتابعين)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ChampionshipGold
+                                )
+                                Text(
+                                    text = "بريدك مسجل كحساب الإدارة، لكن البريد يحتاج تأكيداً لتفعيل صلاحيات زيادة المتابعين والتوثيق:",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = onSendAdminVerification,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ChampionshipGold,
+                                            contentColor = Color.Black
+                                        ),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("إرسال رابط التفعيل", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onRefreshAdminStatus,
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("تحقق الآن", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                TextButton(
+                                    onClick = onSwitchToGoogle,
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text(
+                                        text = "أو سجّل الدخول بنفس البريد عبر Google للتفعيل الفوري",
+                                        fontSize = 11.sp,
+                                        color = accent.bright,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
         }
 
         item {
+            val tabs = if (isOwn) {
+                listOf("posts" to "المنشورات", "clips" to "اللقطات", "bookmarks" to "المحفوظات")
+            } else {
+                listOf("posts" to "المنشورات", "clips" to "اللقطات والوسائط")
+            }
             Row(modifier = Modifier.fillMaxWidth()) {
-                listOf("posts" to "المنشورات", "clips" to "اللقطات والوسائط").forEach { (id, label) ->
+                tabs.forEach { (id, label) ->
                     val active = subTab == id
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -362,7 +678,7 @@ fun ProfileScreen(
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -371,7 +687,7 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(2.dp)
-                                .background(if (active) CrimsonAccent else Color.Transparent)
+                                .background(if (active) accent.primary else Color.Transparent)
                         )
                     }
                 }
@@ -388,14 +704,18 @@ fun ProfileScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (subTab == "clips") "لا توجد لقطات في هذا الحساب حتى الآن." else "لا توجد منشورات في هذا الحساب حتى الآن.",
+                        text = when (subTab) {
+                            "clips" -> "لا توجد لقطات في هذا الحساب حتى الآن."
+                            "bookmarks" -> "لا توجد منشورات محفوظة حتى الآن."
+                            else -> "لا توجد منشورات في هذا الحساب حتى الآن."
+                        },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
         } else {
-            items(visiblePosts, key = { it.postId }) { post ->
+            items(visiblePosts, key = { "${subTab}_${it.postId}" }) { post ->
                 PostCard(
                     post = post,
                     currentUid = currentProfile?.uid,
@@ -410,7 +730,8 @@ fun ProfileScreen(
                     onSelectAuthor = onSelectAuthor,
                     onSelectHashtag = onSelectHashtag,
                     onDelete = onDelete,
-                    onTogglePin = onTogglePin
+                    onTogglePin = onTogglePin,
+                    onSelectCommunity = onSelectCommunity
                 )
             }
         }
@@ -421,47 +742,149 @@ fun ProfileScreen(
         var handle by remember { mutableStateOf(viewedProfile.handle) }
         var bio by remember { mutableStateOf(viewedProfile.bio) }
         var fav by remember { mutableStateOf(viewedProfile.favoritePromotion) }
+        var avatarUrl by remember { mutableStateOf(viewedProfile.avatarUrl) }
+        var showAvatarLinkField by remember { mutableStateOf(false) }
+
+        val dialogAvatarPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent()
+        ) { uri ->
+            if (uri != null) {
+                onUploadAvatar(context, uri) { dataUri ->
+                    avatarUrl = dataUri
+                }
+            }
+        }
 
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("تعديل الملف الشخصي") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        UserAvatar(
+                            avatarUrl = avatarUrl,
+                            displayName = name.ifBlank { viewedProfile.displayName },
+                            sizeDp = 56
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { dialogAvatarPicker.launch("image/*") },
+                                    enabled = !uploadingAvatar,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    if (uploadingAvatar) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (uploadingAvatar) "جاري..." else "تغيير الصورة", fontSize = 11.sp)
+                                }
+                                if (avatarUrl.isNotBlank()) {
+                                    IconButton(
+                                        onClick = { avatarUrl = "" },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = "إزالة الصورة",
+                                            tint = accent.bright,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = if (showAvatarLinkField) "إخفاء رابط الصورة" else "أو لصق رابط صورة مباشر",
+                                fontSize = 11.sp,
+                                color = accent.bright,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { showAvatarLinkField = !showAvatarLinkField }
+                            )
+                        }
+                    }
+
+                    if (showAvatarLinkField) {
+                        OutlinedTextField(
+                            value = if (avatarUrl.startsWith("data:image/")) "" else avatarUrl,
+                            onValueChange = { avatarUrl = it.take(WrestlingLimits.MAX_AVATAR_URL) },
+                            label = { Text("رابط صورة (https://...)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it.take(WrestlingLimits.MAX_DISPLAY_NAME) },
                         label = { Text("الاسم الظاهر") },
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = handle,
                         onValueChange = { handle = it.take(WrestlingLimits.MAX_HANDLE) },
                         label = { Text("اسم المستخدم") },
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = bio,
                         onValueChange = { bio = it.take(WrestlingLimits.MAX_BIO) },
                         label = { Text("النبذة التعريفية") },
-                        maxLines = 3
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = fav,
-                        onValueChange = { fav = it.uppercase().take(6) },
-                        label = { Text("الاتحاد المفضل (WWE / AEW / NXT)") },
-                        singleLine = true
+                    Text(
+                        text = "الاتحاد المفضل",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        listOf("WWE", "AEW", "NXT", "NJPW", "TNA", "ALL").forEach { p ->
+                            val active = fav == p
+                            Surface(
+                                onClick = { fav = p },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (active) accent.primary else MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = if (p == "ALL") "الكل" else p,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) accent.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         val safePromo = if (fav in listOf("WWE", "AEW", "NXT", "NJPW", "TNA", "ALL")) fav else "WWE"
-                        onUpdateProfile(name, handle, bio, safePromo)
+                        onUpdateProfile(name, handle, bio, safePromo, avatarUrl)
                         showEditDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAccent)
+                    enabled = !uploadingAvatar,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.primary,
+                        contentColor = accent.onPrimary
+                    )
                 ) {
                     Text("حفظ التعديلات")
                 }
@@ -493,6 +916,7 @@ fun AuthPromptDialog(
     onCancelVerification: () -> Unit,
     onGoogleSignIn: () -> Unit
 ) {
+    val accent = MaterialTheme.appAccent
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
     var copiedLabel by remember(authError) { mutableStateOf<String?>(null) }
@@ -540,7 +964,7 @@ fun AuthPromptDialog(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    CrimsonAccent.copy(alpha = 0.22f),
+                                    accent.primary.copy(alpha = 0.22f),
                                     MaterialTheme.colorScheme.surface
                                 )
                             )
@@ -622,8 +1046,8 @@ fun AuthPromptDialog(
                             onClick = onVerifyEmailContinue,
                             enabled = !loading,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = CrimsonAccent,
-                                contentColor = Color.White
+                                containerColor = accent.primary,
+                                contentColor = accent.onPrimary
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -632,7 +1056,7 @@ fun AuthPromptDialog(
                         ) {
                             if (loading) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = accent.onPrimary,
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp
                                 )
@@ -689,14 +1113,14 @@ fun AuthPromptDialog(
                                     Surface(
                                         onClick = { if (!loading) isRegisterMode = registerTab },
                                         shape = RoundedCornerShape(9.dp),
-                                        color = if (active) CrimsonAccent else Color.Transparent,
+                                        color = if (active) accent.primary else Color.Transparent,
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text(
                                             text = label,
                                             fontSize = 13.sp,
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (active) accent.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                             textAlign = TextAlign.Center,
                                             modifier = Modifier.padding(vertical = 8.dp)
                                         )
@@ -810,8 +1234,8 @@ fun AuthPromptDialog(
                             },
                             enabled = !loading,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = CrimsonAccent,
-                                contentColor = Color.White
+                                containerColor = accent.primary,
+                                contentColor = accent.onPrimary
                             ),
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -821,7 +1245,7 @@ fun AuthPromptDialog(
                         ) {
                             if (loading) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = accent.onPrimary,
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp
                                 )
@@ -921,14 +1345,14 @@ fun AuthPromptDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(CrimsonAccent.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                                .border(1.dp, CrimsonAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .background(accent.primary.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .border(1.dp, accent.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                                 .padding(12.dp)
                         ) {
                             Text(
                                 text = authError,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = CrimsonBright
+                                color = accent.bright
                             )
                             if (showEmailProviderHelper) {
                                 TextButton(
@@ -944,12 +1368,12 @@ fun AuthPromptDialog(
                                         text = "فتح إعدادات Firebase لتفعيل البريد الإلكتروني",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = CrimsonBright
+                                        color = accent.bright
                                     )
                                 }
                             }
                             if (showCertHelper && appSha1.isNotBlank()) {
-                                HorizontalDivider(color = CrimsonAccent.copy(alpha = 0.25f))
+                                HorizontalDivider(color = accent.primary.copy(alpha = 0.25f))
                                 Text(
                                     text = "SHA-1:\n$appSha1",
                                     fontSize = 11.sp,
@@ -997,7 +1421,7 @@ fun AuthPromptDialog(
                                         text = "فتح إعدادات Firebase لإضافة البصمة",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = CrimsonBright
+                                        color = accent.bright
                                     )
                                 }
                                 if (copiedLabel != null) {

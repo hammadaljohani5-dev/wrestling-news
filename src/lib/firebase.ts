@@ -1,5 +1,15 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -79,6 +89,70 @@ export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
 }
 
+export async function signInWithEmail(email: string, password: string) {
+  return signInWithEmailAndPassword(auth, email.trim(), password);
+}
+
+export async function registerWithEmail(displayName: string, email: string, password: string) {
+  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  if (displayName.trim()) {
+    await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 60) });
+  }
+  try {
+    await sendEmailVerification(cred.user);
+  } catch {
+    // Verification email send is best-effort
+  }
+  return cred;
+}
+
+export async function sendPasswordReset(email: string) {
+  return sendPasswordResetEmail(auth, email.trim());
+}
+
+export async function sendCurrentUserVerification() {
+  if (!auth.currentUser) throw new Error('يرجى تسجيل الدخول أولاً.');
+  return sendEmailVerification(auth.currentUser);
+}
+
+export async function reloadCurrentUser() {
+  if (!auth.currentUser) return null;
+  await auth.currentUser.reload();
+  return auth.currentUser;
+}
+
 export async function signOutUser() {
   return signOut(auth);
+}
+
+export function getFirebaseAuthErrorAr(error: unknown): string {
+  const msg = error instanceof Error ? error.message : String(error);
+  if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password')) {
+    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+  }
+  if (msg.includes('auth/user-not-found')) {
+    return 'لا يوجد حساب مسجل بهذا البريد الإلكتروني.';
+  }
+  if (msg.includes('auth/email-already-in-use')) {
+    return 'هذا البريد الإلكتروني مسجل مسبقاً. اختر تسجيل الدخول.';
+  }
+  if (msg.includes('auth/weak-password')) {
+    return 'كلمة المرور ضعيفة جداً (يجب أن تكون 6 أحرف على الأقل).';
+  }
+  if (msg.includes('auth/invalid-email')) {
+    return 'صيغة البريد الإلكتروني غير صحيحة.';
+  }
+  if (msg.includes('auth/too-many-requests')) {
+    return 'محاولات متكررة كثيرة. انتظر قليلاً ثم أعد المحاولة.';
+  }
+  if (msg.includes('auth/network-request-failed')) {
+    return 'تعذر الاتصال بالشبكة. تحقق من الإنترنت وأعد المحاولة.';
+  }
+  if (msg.includes('auth/popup-closed-by-user')) {
+    return 'تم إلغاء نافذة تسجيل الدخول.';
+  }
+  if (msg.includes('auth/operation-not-allowed')) {
+    return 'طريقة تسجيل الدخول هذه غير مفعلة في إعدادات المشروع.';
+  }
+  return msg || 'تعذر إتمام عملية تسجيل الدخول.';
 }

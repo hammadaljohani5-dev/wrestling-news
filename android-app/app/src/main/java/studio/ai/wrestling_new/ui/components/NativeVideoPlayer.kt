@@ -1,9 +1,12 @@
 package studio.ai.wrestling_new.ui.components
 
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,8 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -42,11 +48,35 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import studio.ai.wrestling_new.R
 import studio.ai.wrestling_new.data.ClipType
 import studio.ai.wrestling_new.data.extractYouTubeThumbnail
 import studio.ai.wrestling_new.data.extractYouTubeWatchUrl
 import studio.ai.wrestling_new.data.resolveMediaUrl
-import studio.ai.wrestling_new.ui.theme.CrimsonAccent
+import studio.ai.wrestling_new.ui.theme.appAccent
+
+fun decodeDataImageBitmap(rawUrl: String): ImageBitmap? {
+    val trimmed = rawUrl.trim()
+    if (!trimmed.startsWith("data:image/")) return null
+    val commaIdx = trimmed.indexOf(',')
+    if (commaIdx < 0 || commaIdx >= trimmed.lastIndex) return null
+    return runCatching {
+        val base64Part = trimmed.substring(commaIdx + 1)
+        val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()
+}
+
+fun resolveStarterDrawableRes(rawUrl: String): Int? {
+    val lower = rawUrl.lowercase()
+    return when {
+        lower.contains("clip_thumb_championship") -> R.drawable.clip_thumb_championship
+        lower.contains("clip_thumb_slam") -> R.drawable.clip_thumb_slam
+        lower.contains("arena_hero_banner") -> R.drawable.arena_hero_banner
+        lower.contains("wrestling_avatar_emblem") -> R.drawable.app_brand_icon
+        else -> null
+    }
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -59,24 +89,49 @@ fun PostMediaBlock(
     val clipType = ClipType.fromWire(clipTypeRaw)
     if (clipUrl.isBlank() || clipType == ClipType.NONE) return
 
+    val accent = MaterialTheme.appAccent
     val resolvedUrl = remember(clipUrl) { resolveMediaUrl(clipUrl) }
+    val localDrawable = remember(clipUrl) { resolveStarterDrawableRes(clipUrl) }
+    val decodedDataImage = remember(clipUrl) { decodeDataImageBitmap(clipUrl) }
     val context = LocalContext.current
     val mediaShape = RoundedCornerShape(14.dp)
     val frameBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
 
     when (clipType) {
         ClipType.IMAGE -> {
-            AsyncImage(
-                model = resolvedUrl,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(mediaShape)
-                    .border(1.dp, frameBorder, mediaShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            )
+            val imgModifier = modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(mediaShape)
+                .border(1.dp, frameBorder, mediaShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+
+            when {
+                decodedDataImage != null -> {
+                    Image(
+                        bitmap = decodedDataImage,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = imgModifier
+                    )
+                }
+                localDrawable != null -> {
+                    Image(
+                        painter = painterResource(id = localDrawable),
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = imgModifier
+                    )
+                }
+                else -> {
+                    AsyncImage(
+                        model = resolvedUrl,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = imgModifier
+                    )
+                }
+            }
         }
 
         ClipType.YOUTUBE -> {
@@ -118,7 +173,7 @@ fun PostMediaBlock(
                 )
                 Surface(
                     shape = CircleShape,
-                    color = CrimsonAccent,
+                    color = accent.primary,
                     border = BorderStroke(2.dp, Color.White.copy(alpha = 0.85f)),
                     modifier = Modifier.size(58.dp)
                 ) {
@@ -126,7 +181,7 @@ fun PostMediaBlock(
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = "تشغيل على يوتيوب",
-                            tint = Color.White,
+                            tint = accent.onPrimary,
                             modifier = Modifier.size(32.dp)
                         )
                     }
@@ -164,7 +219,7 @@ fun PostMediaBlock(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = CrimsonAccent,
+                        color = accent.primary,
                         border = BorderStroke(2.dp, Color.White.copy(alpha = 0.85f)),
                         modifier = Modifier.size(58.dp)
                     ) {
@@ -172,7 +227,7 @@ fun PostMediaBlock(
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
                                 contentDescription = "تشغيل اللقطة",
-                                tint = Color.White,
+                                tint = accent.onPrimary,
                                 modifier = Modifier.size(32.dp)
                             )
                         }

@@ -13,16 +13,21 @@ object WrestlingLimits {
     const val MAX_DISPLAY_NAME = 60
     const val MAX_HANDLE = 32
     const val MAX_BIO = 240
+    const val MAX_AVATAR_URL = 45000
     const val MAX_POST_CONTENT = 600
     const val MAX_COMMENT_CONTENT = 300
-    const val MAX_CLIP_URL = 500
+    const val MAX_CLIP_URL = 180000
+    const val MAX_COMMUNITY_NAME = 60
+    const val MAX_COMMUNITY_DESC = 240
     val HANDLE_REGEX = Regex("^[a-zA-Z0-9_]+$")
+    val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
     const val ADMIN_EMAIL = "hammadaljohani5@gmail.com"
 }
 
 enum class NavTab(val label: String) {
     HOME("الرئيسية"),
     EXPLORE("استكشف"),
+    COMMUNITIES("المجتمعات"),
     CLIPS("اللقطات"),
     BOOKMARKS("المحفوظات"),
     PROFILE("ملفي")
@@ -87,6 +92,22 @@ data class PublicProfile(
     val updatedAt: Timestamp? = null
 )
 
+data class Community(
+    val communityId: String = "",
+    val name: String = "",
+    val description: String = "",
+    val promotion: String = "WWE",
+    val accentColor: String = "#DC2626",
+    val bannerUrl: String = "",
+    val creatorId: String = "",
+    val creatorName: String = "",
+    val visibility: String = "public",
+    val membersCount: Long = 0,
+    val postsCount: Long = 0,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
 data class Post(
     val postId: String = "",
     val authorId: String = "",
@@ -100,6 +121,8 @@ data class Post(
     val clipUrl: String = "",
     val clipType: String = "none",
     val mediaPosterUrl: String = "",
+    val communityId: String = "",
+    val communityName: String = "",
     val visibility: String = "public",
     val likesCount: Long = 0,
     val repostsCount: Long = 0,
@@ -124,7 +147,8 @@ data class UserInteractions(
     val likedIds: Set<String> = emptySet(),
     val repostedIds: Set<String> = emptySet(),
     val bookmarkedIds: Set<String> = emptySet(),
-    val followingIds: Set<String> = emptySet()
+    val followingIds: Set<String> = emptySet(),
+    val joinedCommunityIds: Set<String> = emptySet()
 )
 
 data class ParsedVideoLink(
@@ -155,6 +179,7 @@ fun sanitizeHandle(raw: String, fallbackUid: String): String {
 fun resolveMediaUrl(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return ""
+    if (trimmed.startsWith("data:image/")) return trimmed
     return if (trimmed.startsWith("/")) {
         "${BuildConfig.MEDIA_BASE_URL}$trimmed"
     } else {
@@ -169,6 +194,9 @@ fun parseVideoLink(rawUrl: String): ParsedVideoLink {
     }
     if (trimmed.length > WrestlingLimits.MAX_CLIP_URL) {
         return ParsedVideoLink(false, ClipType.NONE, "")
+    }
+    if (trimmed.startsWith("data:image/")) {
+        return ParsedVideoLink(true, ClipType.IMAGE, trimmed)
     }
     val safeProtocol = trimmed.startsWith("https://") ||
         trimmed.startsWith("http://") ||
@@ -257,4 +285,12 @@ fun formatRelativeTimeAr(timestamp: Timestamp?): String {
     if (diffDays < 7L) return "منذ $diffDays ي"
     val formatter = SimpleDateFormat("d MMM", Locale("ar"))
     return formatter.format(date)
+}
+
+fun formatCountAr(value: Long): String {
+    return when {
+        value >= 1_000_000L -> String.format(Locale.US, "%.1fM", value / 1_000_000.0).replace(".0M", "M")
+        value >= 10_000L -> String.format(Locale.US, "%.1fK", value / 1_000.0).replace(".0K", "K")
+        else -> value.toString()
+    }
 }

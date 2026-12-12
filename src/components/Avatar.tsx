@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface AvatarProps {
   src?: string;
@@ -15,6 +15,11 @@ const SIZE_CLASSES: Record<'sm' | 'md' | 'lg' | 'xl', string> = {
 
 export function Avatar({ src, name, size = 'md' }: AvatarProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   const initial = (name || 'W').trim().charAt(0).toUpperCase();
 
   if (!src || failed) {

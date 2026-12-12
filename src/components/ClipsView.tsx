@@ -17,6 +17,7 @@ interface ClipsViewProps {
   onOpenComments: (post: Post) => void;
   onSelectAuthor: (authorId: string) => void;
   onSelectHashtag: (tag: string) => void;
+  onSelectCommunity?: (communityId: string) => void;
   onDelete: (post: Post) => void;
   onTogglePin: (post: Post) => void;
 }
@@ -35,6 +36,7 @@ export function ClipsView({
   onOpenComments,
   onSelectAuthor,
   onSelectHashtag,
+  onSelectCommunity,
   onDelete,
   onTogglePin,
 }: ClipsViewProps) {
@@ -42,9 +44,9 @@ export function ClipsView({
 
   return (
     <div>
-      <div className="sticky top-0 z-20 flex items-center justify-between gap-4 px-4 sm:px-5 py-3.5 bg-white/90 dark:bg-[#0A0B0E]/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/80">
+      <div className="sticky top-[52px] md:top-0 z-20 flex items-center justify-between gap-4 px-4 sm:px-5 py-3.5 bg-white/90 dark:bg-[#0A0B0E]/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/80">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Clapperboard className="w-5 h-5 text-red-500 shrink-0" />
+          <Clapperboard className="w-5 h-5 text-[var(--app-accent)] shrink-0" />
           <div className="min-w-0">
             <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100 truncate">
               لقطات الحلبة والملخصات
@@ -57,7 +59,7 @@ export function ClipsView({
         <button
           type="button"
           onClick={onOpenComposeClip}
-          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>تنزيل لقطة</span>
@@ -66,7 +68,7 @@ export function ClipsView({
 
       {clipPosts.length === 0 ? (
         <div className="py-16 px-6 text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-red-600/10 text-red-500 flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] flex items-center justify-center mx-auto">
             <Clapperboard className="w-7 h-7" />
           </div>
           <div className="space-y-1">
@@ -80,7 +82,7 @@ export function ClipsView({
           <button
             type="button"
             onClick={onOpenComposeClip}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] text-xs font-bold cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>نشر أول لقطة</span>
@@ -102,6 +104,7 @@ export function ClipsView({
             onOpenComments={onOpenComments}
             onSelectAuthor={onSelectAuthor}
             onSelectHashtag={onSelectHashtag}
+            onSelectCommunity={onSelectCommunity}
             onDelete={onDelete}
             onTogglePin={onTogglePin}
           />

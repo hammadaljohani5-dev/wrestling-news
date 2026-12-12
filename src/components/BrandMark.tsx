@@ -9,7 +9,7 @@ export function BrandMark({ className = 'w-8 h-8' }: { className?: string }) {
       className={className}
       aria-hidden="true"
     >
-      <rect width="40" height="40" rx="10" className="fill-red-600" />
+      <rect width="40" height="40" rx="10" className="fill-[var(--app-accent)]" />
       {/* Wrestling ring ropes geometric mark */}
       <path
         d="M9 14.5L20 9.5L31 14.5"

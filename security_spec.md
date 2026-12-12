@@ -3,9 +3,9 @@
 ## 1. Data Invariants
 1. **PII Isolation**: Private user emails and account roles are stored strictly in `/users/{userId}` and are readable only by the owning user or an admin. Public displays read exclusively from `/publicProfiles/{userId}`.
 2. **Self-Role Escalation Prevention**: Users can register `/users/{userId}` only with `role == 'member'` and cannot modify `role` on update. Admin access is granted via `/admins/{uid}` or verified bootstrap email (`hammadaljohani5@gmail.com` with `email_verified == true`).
-3. **Author Identity Integrity**: Posts (`/posts/{postId}`), comments (`/posts/{postId}/comments/{commentId}`), and interactions (`/users/{userId}/likedPosts`, `repostedPosts`, `bookmarks`, `/follows/{followId}`) must strictly bind `authorId` / `userId` / `followerId` to `request.auth.uid` on create and keep it immutable on update.
-4. **Atomic Interaction Counts**: Incrementing or decrementing `likesCount`, `repostsCount`, and `commentsCount` on `/posts/{postId}` is strictly coupled with `existsAfter` / `getAfter` atomic batch checks against the corresponding interaction subcollection document.
-5. **No Orphaned Subcollections**: Comments, likes, reposts, and bookmarks require the parent `/posts/{postId}` document to exist.
+3. **Author Identity Integrity**: Posts (`/posts/{postId}`), comments (`/posts/{postId}/comments/{commentId}`), communities (`/communities/{communityId}`), and interactions (`/users/{userId}/likedPosts`, `repostedPosts`, `bookmarks`, `joinedCommunities`, `/follows/{followId}`) must strictly bind `authorId` / `creatorId` / `userId` / `followerId` to `request.auth.uid` on create and keep it immutable on update.
+4. **Atomic Interaction & Community Counts**: Incrementing or decrementing `likesCount`, `repostsCount`, `commentsCount` on `/posts/{postId}`, `followersCount` on `/publicProfiles/{userId}`, and `membersCount` on `/communities/{communityId}` is strictly coupled with `existsAfter` / `getAfter` atomic batch checks against the corresponding interaction document. Admins can manage `followersCount` and `isVerified` on `/publicProfiles/{userId}`.
+5. **No Orphaned Subcollections**: Comments, likes, reposts, bookmarks, and community memberships require the parent `/posts/{postId}` or `/communities/{communityId}` document to exist (or be created atomically in the same batch for community owners).
 6. **Temporal Integrity & Field Whitelisting**: All `createdAt` and `updatedAt` timestamps must match `request.time`; `create` payloads enforce `keys().hasAll(...)` and `keys().hasOnly(...)`; `update` actions enforce `affectedKeys().hasOnly(...)`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
@@ -20,4 +20,4 @@
 9. **Client Timestamp Forgery**: Post create with backdated `createdAt` != `request.time` -> MUST FAIL (`createdAt == request.time`).
 10. **Desynchronized Counter Inflation**: Updating `posts/{postId}.likesCount` by `+10` or without creating `users/{uid}/likedPosts/{postId}` in the same batch -> MUST FAIL (`likesCount == existing + 1` and `existsAfter` check).
 11. **Orphaned Comment Write**: Creating a comment under `/posts/nonexistent_id/comments/c1` -> MUST FAIL (`exists(parent post)` check).
-12. **Follow Spoofing**: Creating `/follows/other_target` with `followerId != request.auth.uid` or `followerId == followingId` -> MUST FAIL.
+12. **Follow & Community Spoofing**: Creating `/follows/other_target` with `followerId != request.auth.uid` or inflating `communities/{id}.membersCount` without creating `joinedCommunities` -> MUST FAIL.

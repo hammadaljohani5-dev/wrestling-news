@@ -123,7 +123,7 @@ export function CommentsDrawer({
                   @{post.authorHandle}
                 </span>
                 <span className="text-zinc-500">·</span>
-                <span className="text-xs font-display font-bold text-red-500">
+                <span className="text-xs font-display font-bold text-[var(--app-accent)]">
                   {post.promotion}
                 </span>
               </div>
@@ -151,7 +151,7 @@ export function CommentsDrawer({
                 }}
                 placeholder={profile ? 'أضف تعليقك أو تحليلك...' : 'سجل دخولك لإضافة تعليق...'}
                 rows={2}
-                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/70 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-red-600 resize-none"
+                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/70 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-[var(--app-accent)] resize-none"
               />
               <div className="flex items-center justify-between">
                 <span className="text-xs text-zinc-500 font-mono-tabular">
@@ -160,7 +160,7 @@ export function CommentsDrawer({
                 <button
                   type="submit"
                   disabled={submitting || (!replyText.trim() && Boolean(profile))}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-lg bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] disabled:opacity-50 text-[var(--app-accent-on)] text-xs font-bold transition-colors cursor-pointer"
                 >
                   {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                   <span>رد</span>
@@ -178,7 +178,7 @@ export function CommentsDrawer({
           {/* Comments List */}
           {loading ? (
             <div className="py-8 flex justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-red-500" />
+              <Loader2 className="w-6 h-6 animate-spin text-[var(--app-accent)]" />
             </div>
           ) : comments.length === 0 ? (
             <p className="py-6 text-center text-sm text-zinc-500">

@@ -9,10 +9,11 @@ import {
   Repeat2,
   Share2,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { MediaPlayer } from './MediaPlayer';
-import { CATEGORY_LABELS, type Post } from '../types/wrestling';
+import { CATEGORY_LABELS, formatCountAr, type Post } from '../types/wrestling';
 import { formatRelativeTimeAr } from '../lib/wrestlingService';
 
 interface PostCardProps {
@@ -28,6 +29,7 @@ interface PostCardProps {
   onOpenComments: (post: Post) => void;
   onSelectAuthor: (authorId: string) => void;
   onSelectHashtag: (tag: string) => void;
+  onSelectCommunity?: (communityId: string) => void;
   onDelete: (post: Post) => void;
   onTogglePin: (post: Post) => void;
 }
@@ -45,6 +47,7 @@ export function PostCard({
   onOpenComments,
   onSelectAuthor,
   onSelectHashtag,
+  onSelectCommunity,
   onDelete,
   onTogglePin,
 }: PostCardProps) {
@@ -76,7 +79,7 @@ export function PostCard({
               e.stopPropagation();
               onSelectHashtag(part);
             }}
-            className="text-red-500 hover:underline font-medium cursor-pointer"
+            className="text-[var(--app-accent)] hover:underline font-medium cursor-pointer"
           >
             {part}
           </button>
@@ -87,9 +90,7 @@ export function PostCard({
   };
 
   return (
-    <article
-      className="border-b border-zinc-200 dark:border-zinc-800/80 px-4 py-4 sm:px-5 hover:bg-zinc-50/70 dark:hover:bg-[#12141A]/50 transition-colors"
-    >
+    <article className="border-b border-zinc-200 dark:border-zinc-800/80 px-4 py-4 sm:px-5 hover:bg-zinc-50/70 dark:hover:bg-[#12141A]/50 transition-colors">
       {post.isPinned && (
         <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-500 mb-2 pr-12">
           <Pin className="w-3.5 h-3.5" />
@@ -97,11 +98,29 @@ export function PostCard({
         </div>
       )}
 
+      {post.communityId && post.communityName && (
+        <div className="mb-2 pr-12">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onSelectCommunity && post.communityId) {
+                onSelectCommunity(post.communityId);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--app-accent-soft)] text-[var(--app-accent)] text-[11px] font-bold hover:opacity-85 cursor-pointer"
+          >
+            <Users className="w-3 h-3" />
+            <span>{post.communityName}</span>
+          </button>
+        </div>
+      )}
+
       <div className="flex gap-3">
         <button
           type="button"
           onClick={() => onSelectAuthor(post.authorId)}
-          className="shrink-0 self-start cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+          className="shrink-0 self-start cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)]"
           aria-label={`عرض ملف ${post.authorName}`}
         >
           <Avatar src={post.authorAvatar} name={post.authorName} size="md" />
@@ -125,7 +144,7 @@ export function PostCard({
                 @{post.authorHandle}
               </span>
               <span className="text-zinc-400 dark:text-zinc-600" aria-hidden="true">·</span>
-              <span className="text-xs font-display font-bold tracking-wide text-red-500">
+              <span className="text-xs font-display font-bold tracking-wide text-[var(--app-accent)]">
                 {post.promotion}
               </span>
               <span className="text-zinc-400 dark:text-zinc-600" aria-hidden="true">·</span>
@@ -189,7 +208,7 @@ export function PostCard({
               aria-label="التعليقات"
             >
               <MessageCircle className="w-[18px] h-[18px]" />
-              <span className="font-mono-tabular">{post.commentsCount}</span>
+              <span className="font-mono-tabular">{formatCountAr(post.commentsCount)}</span>
             </button>
 
             <button
@@ -203,7 +222,7 @@ export function PostCard({
               aria-label="إعادة نشر"
             >
               <Repeat2 className="w-[18px] h-[18px]" />
-              <span className="font-mono-tabular">{post.repostsCount}</span>
+              <span className="font-mono-tabular">{formatCountAr(post.repostsCount)}</span>
             </button>
 
             <button
@@ -211,13 +230,13 @@ export function PostCard({
               onClick={() => onLike(post)}
               className={`inline-flex items-center gap-1.5 min-h-[44px] px-2.5 rounded-lg text-xs transition-colors cursor-pointer ${
                 isLiked
-                  ? 'text-red-500 font-semibold'
-                  : 'text-zinc-500 hover:text-red-500 hover:bg-red-500/10'
+                  ? 'text-[var(--app-accent)] font-semibold'
+                  : 'text-zinc-500 hover:text-[var(--app-accent)] hover:bg-[var(--app-accent-soft)]'
               }`}
               aria-label="إعجاب"
             >
-              <Heart className={`w-[18px] h-[18px] ${isLiked ? 'fill-red-500' : ''}`} />
-              <span className="font-mono-tabular">{post.likesCount}</span>
+              <Heart className={`w-[18px] h-[18px] ${isLiked ? 'fill-[var(--app-accent)]' : ''}`} />
+              <span className="font-mono-tabular">{formatCountAr(post.likesCount)}</span>
             </button>
 
             <button

@@ -6,6 +6,10 @@
     --font-sans: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
     --font-display: 'Barlow Condensed', 'IBM Plex Sans Arabic', sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --app-accent: #dc2626;
+    --app-accent-hover: #b91c1c;
+    --app-accent-soft: rgba(220, 38, 38, 0.12);
+    --app-accent-on: #ffffff;
   }
 
   html {

@@ -1,12 +1,14 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import { PostComposer } from './PostComposer';
-import type { PublicProfile } from '../types/wrestling';
+import type { Community, PublicProfile } from '../types/wrestling';
 
 interface ComposeModalProps {
   open: boolean;
   initialClipMode?: boolean;
   profile: PublicProfile | null;
+  communities?: Community[];
+  defaultCommunityId?: string;
   onClose: () => void;
   onRequireAuth: () => void;
 }
@@ -15,6 +17,8 @@ export function ComposeModal({
   open,
   initialClipMode = false,
   profile,
+  communities = [],
+  defaultCommunityId = '',
   onClose,
   onRequireAuth,
 }: ComposeModalProps) {
@@ -45,6 +49,8 @@ export function ComposeModal({
 
         <PostComposer
           profile={profile}
+          communities={communities}
+          defaultCommunityId={defaultCommunityId}
           onRequireAuth={onRequireAuth}
           onPostCreated={onClose}
           compact

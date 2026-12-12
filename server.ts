@@ -12,7 +12,13 @@ const __dirname = path.dirname(__filename);
 
 const PORT = process.env.NODE_ENV === 'production' ? Number(process.env.PORT) || 3000 : 3000;
 const UPLOAD_ROOT = path.resolve(__dirname, 'uploads', 'clips');
+const PROMO_ROOT = path.resolve(__dirname, 'public', 'promo');
+const PROMO_FILES = new Map<string, string>([
+  ['saudi-wrestling-news-promo-vertical.mp4', 'saudi-wrestling-news-promo-9x16.mp4'],
+  ['saudi-wrestling-news-promo-landscape.mp4', 'saudi-wrestling-news-promo-16x9.mp4'],
+]);
 fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
+fs.mkdirSync(PROMO_ROOT, { recursive: true });
 
 const ALLOWED_VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v']);
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
@@ -81,6 +87,229 @@ async function startServer() {
     express.static(path.resolve(__dirname, 'uploads'), {
       maxAge: '7d',
       acceptRanges: true,
+    })
+  );
+
+  app.get('/promo', (_req: Request, res: Response) => {
+    res.type('html').send(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>الإعلان الرسمي (صوت وصورة) — Saudi Wrestling News</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top center, #2a0a12 0%, #0A0B0E 48%);
+      color: #F4F4F5;
+      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      padding: 24px 16px 48px;
+      line-height: 1.6;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 28px;
+      padding: 18px 20px;
+      background: rgba(18, 20, 26, 0.9);
+      border: 1px solid #27272A;
+      border-radius: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .brand img {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      border: 1px solid #F59E0B55;
+      object-fit: cover;
+    }
+    .brand h1 { margin: 0; font-size: 21px; color: #FFFFFF; }
+    .brand p { margin: 4px 0 0; font-size: 13px; color: #A1A1AA; }
+    .nav-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn-ghost {
+      color: #F4F4F5;
+      text-decoration: none;
+      border: 1px solid #3F3F46;
+      background: #18181B;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 20px;
+      align-items: start;
+    }
+    .card {
+      background: #12141A;
+      border: 1px solid #27272A;
+      border-radius: 20px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .tag {
+      display: inline-block;
+      align-self: flex-start;
+      background: rgba(245, 158, 11, 0.14);
+      color: #FBBF24;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .card h2 { margin: 0; font-size: 18px; color: #FFFFFF; }
+    .meta { margin: 0; font-size: 13px; color: #A1A1AA; }
+    .video-wrap {
+      width: 100%;
+      background: #050608;
+      border: 1px solid #27272A;
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    video.vertical {
+      width: 100%;
+      max-height: 520px;
+      aspect-ratio: 9 / 16;
+      object-fit: contain;
+      background: #000;
+    }
+    video.landscape {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: contain;
+      background: #000;
+    }
+    .actions { display: flex; flex-direction: column; gap: 10px; }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #E11D48, #BE123C);
+      color: #FFFFFF;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 14px;
+      padding: 12px 16px;
+      border-radius: 12px;
+    }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: #18181B;
+      color: #E4E4E7;
+      border: 1px solid #27272A;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 10px 14px;
+      border-radius: 12px;
+    }
+    .summary {
+      margin-top: 24px;
+      background: #12141A;
+      border: 1px solid #27272A;
+      border-radius: 18px;
+      padding: 20px;
+    }
+    .summary h3 { margin: 0 0 12px; font-size: 16px; color: #F59E0B; }
+    .summary ul { margin: 0; padding-right: 20px; color: #D4D4D8; font-size: 14px; }
+    .summary li { margin-bottom: 6px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div class="brand">
+        <img src="/pwa-512x512.png" alt="Saudi Wrestling News" />
+        <div>
+          <h1>الإعلان الرسمي (صوت وصورة) — Saudi Wrestling News</h1>
+          <p>فيديو تعريفي كامل بتعليق صوتي عربي ومؤثرات حلبة يشرح كل مميزات التطبيق وينتهي بـ «قريباً».</p>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <a href="/store-kit" class="btn-ghost">حزمة صور المتجر والترويج</a>
+        <a href="/" class="btn-ghost">العودة للتطبيق</a>
+      </div>
+    </div>
+
+    <div class="grid">
+      <article class="card">
+        <span class="tag">9:16 عمودي — تيك توك · ريلز · شورتس · سناب</span>
+        <h2>النسخة الطولية للمنصات العمودية</h2>
+        <p class="meta">الدقة: 720×1280 • المدة: 53.6 ثانية • صيغة MP4 جاهزة للنشر</p>
+        <div class="video-wrap">
+          <video class="vertical" controls playsinline preload="metadata" src="/promo/saudi-wrestling-news-promo-vertical.mp4#t=0.5"></video>
+        </div>
+        <div class="actions">
+          <a href="/promo/download/saudi-wrestling-news-promo-vertical.mp4" class="btn-primary">تحميل النسخة الطولية (MP4)</a>
+          <a href="/promo/saudi-wrestling-news-promo-vertical.mp4" target="_blank" rel="noopener" class="btn-secondary">فتح الفيديو في نافذة مستقلة</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <span class="tag">16:9 عرضي — منصة X · يوتيوب · فيسبوك</span>
+        <h2>النسخة العرضية للشاشات العريضة</h2>
+        <p class="meta">الدقة: 1280×720 • المدة: 53.6 ثانية • صيغة MP4 جاهزة للنشر</p>
+        <div class="video-wrap">
+          <video class="landscape" controls playsinline preload="metadata" src="/promo/saudi-wrestling-news-promo-landscape.mp4#t=0.5"></video>
+        </div>
+        <div class="actions">
+          <a href="/promo/download/saudi-wrestling-news-promo-landscape.mp4" class="btn-primary">تحميل النسخة العرضية (MP4)</a>
+          <a href="/promo/saudi-wrestling-news-promo-landscape.mp4" target="_blank" rel="noopener" class="btn-secondary">فتح الفيديو في نافذة مستقلة</a>
+        </div>
+      </article>
+    </div>
+
+    <section class="summary">
+      <h3>محتوى الإعلان المشروح في الفيديو</h3>
+      <ul>
+        <li><strong>المقدمة:</strong> تقديم منصة Saudi Wrestling News لمتابعة عالم المصارعة الحرة باللغة العربية.</li>
+        <li><strong>الأخبار والنتائج:</strong> تغطية فورية لأخبار وعروض WWE وAEW وNXT وNJPW وTNA لحظة بلحظة.</li>
+        <li><strong>قسم اللقطات:</strong> رفع ومشاهدة أقوى لقطات الحلبة بجودة عالية عبر مشغل فيديو مدمج وسريع.</li>
+        <li><strong>المجتمع والتخصيص:</strong> نشر التحديثات، الإعجاب، إعادة النشر، التعليقات، الحفظ، المتابعة، تسجيل سريع بالبريد أو حساب جوجل، مع دعم الوضع الليلي والنهاري.</li>
+        <li><strong>الخاتمة:</strong> شاشة ختامية بالشعار الذهبي وعبارة «تطبيق سعودي ريسلنغ نيوز... قريباً».</li>
+      </ul>
+    </section>
+  </div>
+</body>
+</html>`);
+  });
+
+  app.get('/promo/download/:filename', (req: Request, res: Response) => {
+    const filename = path.basename(req.params.filename || '');
+    const downloadName = PROMO_FILES.get(filename);
+    if (!downloadName) {
+      res.status(404).json({ error: 'الفيديو المطلوب غير موجود.' });
+      return;
+    }
+    const filePath = path.join(PROMO_ROOT, filename);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'ملف الفيديو غير متوفر حالياً.' });
+      return;
+    }
+    res.download(filePath, downloadName);
+  });
+
+  app.use(
+    '/promo',
+    express.static(PROMO_ROOT, {
+      maxAge: '7d',
+      acceptRanges: true,
+      index: false,
     })
   );
 
@@ -227,7 +456,10 @@ async function startServer() {
         <h1 style="margin:0 0 6px 0;font-size:24px;">صور المراجعة والترويج — Wrestling News</h1>
         <p style="margin:0;color:#A1A1AA;font-size:14px;">اضغط على «تحميل الصورة» أسفل أي صورة لحفظها مباشرة على جهازك.</p>
       </div>
-      <a href="/" style="color:#F4F4F5;text-decoration:none;border:1px solid #27272A;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;">العودة للتطبيق</a>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;">
+        <a href="/promo" style="background:#E11D48;color:#fff;text-decoration:none;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:700;">فيديوهات الإعلان الرسمي (صوت وصورة — قريباً)</a>
+        <a href="/" style="color:#F4F4F5;text-decoration:none;border:1px solid #27272A;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:600;">العودة للتطبيق</a>
+      </div>
     </div>
     ${sectionsHtml}
   </div>
