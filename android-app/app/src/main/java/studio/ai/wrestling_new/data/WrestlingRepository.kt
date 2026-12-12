@@ -1,7 +1,9 @@
 package studio.ai.wrestling_new.data
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
@@ -18,6 +20,7 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Dns
+import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
@@ -28,23 +31,47 @@ import org.json.JSONArray
 import org.json.JSONObject
 import studio.ai.wrestling_new.BuildConfig
 import studio.ai.wrestling_new.WrestlingApplication
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-class WrestlingRepository {
+data class RestAuthSession(
+    val uid: String,
+    val email: String,
+    val displayName: String,
+    val photoUrl: String,
+    val idToken: String,
+    val refreshToken: String,
+    val expiresAtMs: Long,
+    val emailVerified: Boolean
+)
+
+class FirebaseRestAuthException(
+    val code: String,
+    override val message: String
+) : Exception(message)
+
+class WrestlingRepository(private val appContext: Context) {
     private val dbPath =
         "projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/${BuildConfig.FIRESTORE_DB_ID}/documents"
     private val restBase = "https://firestore.googleapis.com/v1/$dbPath"
+    private val authRestBase = "https://identitytoolkit.googleapis.com/v1"
+    private val secureTokenUrl = "https://securetoken.googleapis.com/v1/token"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    private val authPrefs = appContext.getSharedPreferences("wn_auth_session", Context.MODE_PRIVATE)
+    private val certSha1Hex: String by lazy { readPackageCertSha1Hex(appContext) }
+    private val dnsExecutor = Executors.newCachedThreadPool()
 
     private val dohBootstrapClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
         .build()
 
     private val resilientDns = object : Dns {
@@ -58,14 +85,14 @@ class WrestlingRepository {
                 return cached.second
             }
 
-            try {
-                val sys = Dns.SYSTEM.lookup(hostname)
-                if (sys.isNotEmpty()) {
-                    cache[hostname] = (now + 120_000L) to sys
-                    return sys
-                }
-            } catch (_: UnknownHostException) {
-                // Fall back to DNS-over-HTTPS using raw IP resolvers below.
+            // Query system DNS with a strict 1.5s cap and prefer IPv4 to avoid broken router IPv6 stalls.
+            val sysIpv4 = runCatching {
+                val fut = dnsExecutor.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
+                fut.get(1500, TimeUnit.MILLISECONDS).filterIsInstance<Inet4Address>()
+            }.getOrDefault(emptyList())
+            if (sysIpv4.isNotEmpty()) {
+                cache[hostname] = (now + 180_000L) to sysIpv4
+                return sysIpv4
             }
 
             val dohEndpoints = listOf(
@@ -109,9 +136,9 @@ class WrestlingRepository {
 
     private val httpClient = OkHttpClient.Builder()
         .dns(resilientDns)
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
     fun triggerPostsRefresh() {
@@ -171,13 +198,214 @@ class WrestlingRepository {
         return docs.mapNotNull { docToProfile(it) }
     }
 
-    suspend fun ensureUserAccount(user: FirebaseUser): Pair<PublicProfile, Boolean> = coroutineScope {
-        val uid = user.uid
+    fun restoreAuthSession(): RestAuthSession? {
+        val uid = authPrefs.getString("uid", null)?.takeIf { it.isNotBlank() } ?: return null
+        val idToken = authPrefs.getString("idToken", null)?.takeIf { it.isNotBlank() } ?: return null
+        val refreshToken = authPrefs.getString("refreshToken", null)?.takeIf { it.isNotBlank() } ?: return null
+        return RestAuthSession(
+            uid = uid,
+            email = authPrefs.getString("email", "") ?: "",
+            displayName = authPrefs.getString("displayName", "") ?: "",
+            photoUrl = authPrefs.getString("photoUrl", "") ?: "",
+            idToken = idToken,
+            refreshToken = refreshToken,
+            expiresAtMs = authPrefs.getLong("expiresAtMs", 0L),
+            emailVerified = authPrefs.getBoolean("emailVerified", false)
+        )
+    }
+
+    fun clearAuthSession() {
+        authPrefs.edit().clear().apply()
+    }
+
+    private fun saveAuthSession(session: RestAuthSession) {
+        authPrefs.edit()
+            .putString("uid", session.uid)
+            .putString("email", session.email)
+            .putString("displayName", session.displayName)
+            .putString("photoUrl", session.photoUrl)
+            .putString("idToken", session.idToken)
+            .putString("refreshToken", session.refreshToken)
+            .putLong("expiresAtMs", session.expiresAtMs)
+            .putBoolean("emailVerified", session.emailVerified)
+            .apply()
+    }
+
+    suspend fun restSignUpWithEmail(
+        displayName: String,
+        email: String,
+        password: String
+    ): RestAuthSession {
+        val cleanName = displayName.trim().ifEmpty { "مشجع مصارعة" }
+        val cleanEmail = email.trim()
+        val signUpJson = postAuthJson(
+            endpoint = "accounts:signUp",
+            payload = JSONObject()
+                .put("email", cleanEmail)
+                .put("password", password)
+                .put("returnSecureToken", true)
+        )
+        val uid = signUpJson.optString("localId")
+        var idToken = signUpJson.optString("idToken")
+        var refreshToken = signUpJson.optString("refreshToken")
+        var expiresSec = signUpJson.optString("expiresIn", "3600").toLongOrNull() ?: 3600L
+
+        val updateRes = runCatching {
+            postAuthJson(
+                endpoint = "accounts:update",
+                payload = JSONObject()
+                    .put("idToken", idToken)
+                    .put("displayName", cleanName)
+                    .put("returnSecureToken", true)
+            )
+        }.getOrNull()
+        if (updateRes != null) {
+            idToken = updateRes.optString("idToken", idToken).ifBlank { idToken }
+            refreshToken = updateRes.optString("refreshToken", refreshToken).ifBlank { refreshToken }
+            expiresSec = updateRes.optString("expiresIn", expiresSec.toString()).toLongOrNull() ?: expiresSec
+        }
+
+        val session = RestAuthSession(
+            uid = uid,
+            email = cleanEmail,
+            displayName = cleanName,
+            photoUrl = "",
+            idToken = idToken,
+            refreshToken = refreshToken,
+            expiresAtMs = System.currentTimeMillis() + (expiresSec * 1000L),
+            emailVerified = false
+        )
+        saveAuthSession(session)
+
+        postAuthJson(
+            endpoint = "accounts:sendOobCode",
+            payload = JSONObject()
+                .put("requestType", "VERIFY_EMAIL")
+                .put("idToken", idToken)
+        )
+        return session
+    }
+
+    suspend fun restSignInWithEmail(email: String, password: String): RestAuthSession {
+        val cleanEmail = email.trim()
+        val loginJson = postAuthJson(
+            endpoint = "accounts:signInWithPassword",
+            payload = JSONObject()
+                .put("email", cleanEmail)
+                .put("password", password)
+                .put("returnSecureToken", true)
+        )
+        val uid = loginJson.optString("localId")
+        val idToken = loginJson.optString("idToken")
+        val refreshToken = loginJson.optString("refreshToken")
+        val expiresSec = loginJson.optString("expiresIn", "3600").toLongOrNull() ?: 3600L
+        var displayName = loginJson.optString("displayName", "")
+        var photoUrl = ""
+        var emailVerified = false
+
+        val lookupUser = runCatching { lookupAccount(idToken) }.getOrNull()
+        if (lookupUser != null) {
+            emailVerified = lookupUser.optBoolean("emailVerified", false)
+            displayName = lookupUser.optString("displayName", displayName).ifBlank { displayName }
+            photoUrl = lookupUser.optString("photoUrl", "")
+        }
+
+        val session = RestAuthSession(
+            uid = uid,
+            email = loginJson.optString("email", cleanEmail).ifBlank { cleanEmail },
+            displayName = displayName,
+            photoUrl = photoUrl,
+            idToken = idToken,
+            refreshToken = refreshToken,
+            expiresAtMs = System.currentTimeMillis() + (expiresSec * 1000L),
+            emailVerified = emailVerified
+        )
+        saveAuthSession(session)
+
+        if (!emailVerified) {
+            runCatching {
+                postAuthJson(
+                    endpoint = "accounts:sendOobCode",
+                    payload = JSONObject()
+                        .put("requestType", "VERIFY_EMAIL")
+                        .put("idToken", idToken)
+                )
+            }
+        }
+        return session
+    }
+
+    suspend fun restVerifyEmailAndRefresh(): RestAuthSession? {
+        val current = restoreAuthSession() ?: return null
+        val refreshed = refreshRestToken(current)
+        val lookupUser = lookupAccount(refreshed.idToken)
+        val verified = lookupUser?.optBoolean("emailVerified", false) ?: false
+        val updated = refreshed.copy(
+            emailVerified = verified,
+            displayName = lookupUser?.optString("displayName", refreshed.displayName)
+                ?.ifBlank { refreshed.displayName } ?: refreshed.displayName,
+            photoUrl = lookupUser?.optString("photoUrl", refreshed.photoUrl)
+                ?.ifBlank { refreshed.photoUrl } ?: refreshed.photoUrl
+        )
+        saveAuthSession(updated)
+        return updated
+    }
+
+    suspend fun restResendVerificationEmail() {
+        val session = refreshRestSessionIfNeeded(force = false)
+            ?: throw IllegalStateException("انتهت الجلسة، سجل الدخول بالبريد مرة أخرى.")
+        postAuthJson(
+            endpoint = "accounts:sendOobCode",
+            payload = JSONObject()
+                .put("requestType", "VERIFY_EMAIL")
+                .put("idToken", session.idToken)
+        )
+    }
+
+    suspend fun restSendPasswordReset(email: String) {
+        postAuthJson(
+            endpoint = "accounts:sendOobCode",
+            payload = JSONObject()
+                .put("requestType", "PASSWORD_RESET")
+                .put("email", email.trim())
+        )
+    }
+
+    suspend fun ensureUserAccount(user: FirebaseUser): Pair<PublicProfile, Boolean> {
         val token = user.getIdToken(false).await()?.token
             ?: throw IllegalStateException("تعذر الحصول على رمز المصادقة من Firebase.")
+        return ensureUserAccountInternal(
+            uid = user.uid,
+            email = user.email,
+            displayName = user.displayName,
+            photoUrl = user.photoUrl?.toString(),
+            emailVerified = user.isEmailVerified,
+            token = token
+        )
+    }
 
-        val isBootstrapAdmin = user.isEmailVerified &&
-            user.email?.equals(WrestlingLimits.ADMIN_EMAIL, ignoreCase = true) == true
+    suspend fun ensureRestUserAccount(session: RestAuthSession): Pair<PublicProfile, Boolean> {
+        val activeSession = refreshRestSessionIfNeeded(force = false) ?: session
+        return ensureUserAccountInternal(
+            uid = activeSession.uid,
+            email = activeSession.email,
+            displayName = activeSession.displayName,
+            photoUrl = activeSession.photoUrl,
+            emailVerified = activeSession.emailVerified,
+            token = activeSession.idToken
+        )
+    }
+
+    private suspend fun ensureUserAccountInternal(
+        uid: String,
+        email: String?,
+        displayName: String?,
+        photoUrl: String?,
+        emailVerified: Boolean,
+        token: String
+    ): Pair<PublicProfile, Boolean> = coroutineScope {
+        val isBootstrapAdmin = emailVerified &&
+            email?.equals(WrestlingLimits.ADMIN_EMAIL, ignoreCase = true) == true
 
         val adminDeferred = async {
             if (isBootstrapAdmin) {
@@ -194,10 +422,10 @@ class WrestlingRepository {
         val existingProfileDoc = profileDocDeferred.await()
 
         val createUserDeferred = if (userDoc == null) {
-            val email = (user.email ?: "$uid@wrestling.local").take(254)
+            val safeEmail = (email?.takeIf { it.isNotBlank() } ?: "$uid@wrestling.local").take(254)
             val fields = JSONObject()
                 .put("uid", strVal(uid))
-                .put("email", strVal(email))
+                .put("email", strVal(safeEmail))
                 .put("role", strVal("member"))
             val write = JSONObject()
                 .put("update", JSONObject().put("name", "$dbPath/users/$uid").put("fields", fields))
@@ -219,20 +447,22 @@ class WrestlingRepository {
             return@coroutineScope existingProfile to isAdmin
         }
 
-        val baseHandle = user.email?.substringBefore('@') ?: user.displayName ?: "wrestler"
+        val baseHandle = email?.substringBefore('@')?.takeIf { it.isNotBlank() }
+            ?: displayName?.takeIf { it.isNotBlank() }
+            ?: "wrestler"
         val handle = sanitizeHandle(baseHandle, uid)
-        val displayName = (user.displayName ?: handle)
+        val safeName = (displayName?.takeIf { it.isNotBlank() } ?: handle)
             .trim()
             .ifEmpty { "مشجع مصارعة" }
             .take(WrestlingLimits.MAX_DISPLAY_NAME)
-        val avatarUrl = (user.photoUrl?.toString() ?: "").take(WrestlingLimits.MAX_CLIP_URL)
+        val safeAvatar = (photoUrl ?: "").take(WrestlingLimits.MAX_CLIP_URL)
 
         val profileFields = JSONObject()
             .put("uid", strVal(uid))
-            .put("displayName", strVal(displayName))
+            .put("displayName", strVal(safeName))
             .put("handle", strVal(handle))
             .put("bio", strVal("متابع لأخبار المصارعة الحرة واللقطات الحصرية"))
-            .put("avatarUrl", strVal(avatarUrl))
+            .put("avatarUrl", strVal(safeAvatar))
             .put("favoritePromotion", strVal("WWE"))
             .put("isVerified", boolVal(false))
             .put("isPublic", boolVal(true))
@@ -255,10 +485,10 @@ class WrestlingRepository {
 
         val created = PublicProfile(
             uid = uid,
-            displayName = displayName,
+            displayName = safeName,
             handle = handle,
             bio = "متابع لأخبار المصارعة الحرة واللقطات الحصرية",
-            avatarUrl = avatarUrl,
+            avatarUrl = safeAvatar,
             favoritePromotion = "WWE",
             isVerified = false,
             isPublic = true
@@ -667,16 +897,117 @@ class WrestlingRepository {
     }
 
     private suspend fun requireAuthToken(): String {
-        val user = WrestlingApplication.auth().currentUser
+        val firebaseUser = WrestlingApplication.auth().currentUser
+        if (firebaseUser != null) {
+            return firebaseUser.getIdToken(false).await()?.token
+                ?: throw IllegalStateException("انتهت صلاحية الجلسة، أعد تسجيل الدخول.")
+        }
+        val restSession = refreshRestSessionIfNeeded(force = false)
             ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً.")
-        return user.getIdToken(false).await()?.token
-            ?: throw IllegalStateException("انتهت صلاحية الجلسة، أعد تسجيل الدخول.")
+        return restSession.idToken
     }
 
     private suspend fun optionalAuthToken(): String? {
-        val user = WrestlingApplication.auth().currentUser ?: return null
-        return runCatching { user.getIdToken(false).await()?.token }.getOrNull()
+        val firebaseUser = WrestlingApplication.auth().currentUser
+        if (firebaseUser != null) {
+            return runCatching { firebaseUser.getIdToken(false).await()?.token }.getOrNull()
+        }
+        return runCatching { refreshRestSessionIfNeeded(force = false)?.idToken }.getOrNull()
     }
+
+    private suspend fun lookupAccount(idToken: String): JSONObject? {
+        val res = postAuthJson(
+            endpoint = "accounts:lookup",
+            payload = JSONObject().put("idToken", idToken)
+        )
+        return res.optJSONArray("users")?.optJSONObject(0)
+    }
+
+    private suspend fun refreshRestSessionIfNeeded(force: Boolean): RestAuthSession? {
+        val current = restoreAuthSession() ?: return null
+        val needsRefresh = force || System.currentTimeMillis() >= (current.expiresAtMs - 90_000L)
+        if (!needsRefresh) return current
+        return refreshRestToken(current)
+    }
+
+    private suspend fun refreshRestToken(current: RestAuthSession): RestAuthSession = withContext(Dispatchers.IO) {
+        val apiKey = URLEncoder.encode(BuildConfig.FIREBASE_API_KEY, "UTF-8")
+        val form = FormBody.Builder()
+            .add("grant_type", "refresh_token")
+            .add("refresh_token", current.refreshToken)
+            .build()
+        val reqBuilder = Request.Builder()
+            .url("$secureTokenUrl?key=$apiKey")
+            .post(form)
+        addAndroidAppHeaders(reqBuilder)
+        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val code = parseAuthErrorCode(raw, resp.code)
+                if (code.contains("TOKEN_EXPIRED") || code.contains("USER_NOT_FOUND") || code.contains("INVALID_REFRESH_TOKEN")) {
+                    clearAuthSession()
+                }
+                throw FirebaseRestAuthException(code, "تعذر تجديد جلسة الحساب ($code).")
+            }
+            val json = JSONObject(raw)
+            val newIdToken = json.optString("id_token", current.idToken).ifBlank { current.idToken }
+            val newRefresh = json.optString("refresh_token", current.refreshToken).ifBlank { current.refreshToken }
+            val expiresSec = json.optString("expires_in", "3600").toLongOrNull() ?: 3600L
+            val updated = current.copy(
+                idToken = newIdToken,
+                refreshToken = newRefresh,
+                expiresAtMs = System.currentTimeMillis() + (expiresSec * 1000L)
+            )
+            saveAuthSession(updated)
+            updated
+        }
+    }
+
+    private suspend fun postAuthJson(endpoint: String, payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        val apiKey = URLEncoder.encode(BuildConfig.FIREBASE_API_KEY, "UTF-8")
+        val reqBuilder = Request.Builder()
+            .url("$authRestBase/$endpoint?key=$apiKey")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+        addAndroidAppHeaders(reqBuilder)
+        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val code = parseAuthErrorCode(raw, resp.code)
+                throw FirebaseRestAuthException(code, code)
+            }
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
+    private fun addAndroidAppHeaders(reqBuilder: Request.Builder) {
+        reqBuilder.header("X-Android-Package", appContext.packageName)
+        if (certSha1Hex.isNotBlank()) {
+            reqBuilder.header("X-Android-Cert", certSha1Hex)
+        }
+    }
+
+    private fun parseAuthErrorCode(raw: String, httpCode: Int): String {
+        val json = runCatching { JSONObject(raw) }.getOrNull()
+        val msg = json?.optJSONObject("error")?.optString("message")?.trim()
+        return if (!msg.isNullOrBlank()) msg else "HTTP_$httpCode"
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readPackageCertSha1Hex(context: Context): String = runCatching {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            ).signingInfo?.apkContentsSigners
+        } else {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNATURES
+            ).signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return@runCatching ""
+        MessageDigest.getInstance("SHA-1").digest(certBytes).joinToString("") { "%02X".format(it) }
+    }.getOrDefault("")
 
     private suspend fun getDoc(relativePath: String, token: String?): JSONObject? = withContext(Dispatchers.IO) {
         val apiKey = URLEncoder.encode(BuildConfig.FIREBASE_API_KEY, "UTF-8")

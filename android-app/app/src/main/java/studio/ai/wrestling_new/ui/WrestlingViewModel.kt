@@ -30,7 +30,6 @@ import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.OAuthProvider
-import com.google.firebase.auth.UserProfileChangeRequest
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -53,11 +52,13 @@ import studio.ai.wrestling_new.WrestlingApplication
 import studio.ai.wrestling_new.data.ClipType
 import studio.ai.wrestling_new.data.Comment
 import studio.ai.wrestling_new.data.FeedFilterTab
+import studio.ai.wrestling_new.data.FirebaseRestAuthException
 import studio.ai.wrestling_new.data.NavTab
 import studio.ai.wrestling_new.data.Post
 import studio.ai.wrestling_new.data.PostCategory
 import studio.ai.wrestling_new.data.PromotionFilter
 import studio.ai.wrestling_new.data.PublicProfile
+import studio.ai.wrestling_new.data.RestAuthSession
 import studio.ai.wrestling_new.data.UserInteractions
 import studio.ai.wrestling_new.data.WrestlingRepository
 import studio.ai.wrestling_new.data.parseVideoLink
@@ -97,7 +98,7 @@ data class WrestlingUiState(
 class WrestlingViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("wn_prefs", Context.MODE_PRIVATE)
     private val auth: FirebaseAuth = WrestlingApplication.auth()
-    private val repository = WrestlingRepository()
+    private val repository = WrestlingRepository(application)
 
     private val _uiState = MutableStateFlow(
         WrestlingUiState(
@@ -136,7 +137,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             accountSyncJob = viewModelScope.launch {
                 syncSignedInUser(user)
             }
-        } else {
+        } else if (repository.restoreAuthSession() == null) {
             accountSyncJob?.cancel()
             _uiState.update {
                 it.copy(
@@ -150,13 +151,24 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private suspend fun syncSignedInUser(user: FirebaseUser) {
+        syncUserAccount(user.uid) { repository.ensureUserAccount(user) }
+    }
+
+    private suspend fun syncRestSignedInUser(session: RestAuthSession) {
+        syncUserAccount(session.uid) { repository.ensureRestUserAccount(session) }
+    }
+
+    private suspend fun syncUserAccount(
+        uid: String,
+        ensureAccount: suspend () -> Pair<PublicProfile, Boolean>
+    ) {
         _uiState.update { it.copy(authStep = "جاري تجهيز ملفك الشخصي...") }
         try {
-            withTimeout(30_000L) {
+            withTimeout(25_000L) {
                 coroutineScope {
-                    val accountDeferred = async { repository.ensureUserAccount(user) }
+                    val accountDeferred = async { ensureAccount() }
                     val interactionsDeferred = async {
-                        runCatching { repository.fetchUserInteractions(user.uid) }
+                        runCatching { repository.fetchUserInteractions(uid) }
                             .getOrDefault(UserInteractions())
                     }
                     val (profile, admin) = accountDeferred.await()
@@ -208,6 +220,16 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         auth.addAuthStateListener(authListener)
+        val savedRest = if (auth.currentUser == null) repository.restoreAuthSession() else null
+        if (savedRest != null) {
+            if (savedRest.emailVerified) {
+                accountSyncJob = viewModelScope.launch {
+                    syncRestSignedInUser(savedRest)
+                }
+            } else {
+                _uiState.update { it.copy(pendingVerificationEmail = savedRest.email) }
+            }
+        }
         subscribeToPosts()
         refreshProfiles()
     }
@@ -335,6 +357,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openAuthDialog() {
         val unverifiedEmail = auth.currentUser?.takeIf { !it.isEmailVerified }?.email
+            ?: repository.restoreAuthSession()?.takeIf { !it.emailVerified }?.email
         _uiState.update {
             it.copy(
                 showAuthDialog = true,
@@ -383,28 +406,20 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             }
             var completed = false
             try {
-                val result = withTimeout(20_000L) {
-                    auth.signInWithEmailAndPassword(cleanEmail, password).await()
+                val session = withTimeout(25_000L) {
+                    repository.restSignInWithEmail(cleanEmail, password)
                 }
-                val user = result.user ?: auth.currentUser
-                if (user == null) {
-                    _uiState.update { it.copy(authError = "تعذر تسجيل الدخول بهذا البريد.") }
-                    return@launch
-                }
-                runCatching { withTimeout(10_000L) { user.reload().await() } }
-                if (!user.isEmailVerified) {
-                    runCatching { withTimeout(10_000L) { user.sendEmailVerification().await() } }
+                if (!session.emailVerified) {
                     _uiState.update {
                         it.copy(
-                            pendingVerificationEmail = user.email ?: cleanEmail,
-                            authNotice = "حسابك بانتظار التفعيل. تم إرسال رابط التفعيل إلى ${user.email ?: cleanEmail}."
+                            pendingVerificationEmail = session.email,
+                            authNotice = "حسابك بانتظار التفعيل. تم إرسال رابط التفعيل إلى ${session.email}."
                         )
                     }
                     return@launch
                 }
-                withTimeout(10_000L) { user.getIdToken(true).await() }
                 accountSyncJob?.cancel()
-                syncSignedInUser(user)
+                syncRestSignedInUser(session)
                 completed = true
             } catch (cancel: CancellationException) {
                 if (cancel is TimeoutCancellationException) {
@@ -445,26 +460,13 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             try {
-                val result = withTimeout(20_000L) {
-                    auth.createUserWithEmailAndPassword(cleanEmail, password).await()
-                }
-                val user = result.user ?: auth.currentUser
-                    ?: throw IllegalStateException("تعذر إنشاء الحساب.")
-                runCatching {
-                    withTimeout(10_000L) {
-                        val update = UserProfileChangeRequest.Builder()
-                            .setDisplayName(cleanName)
-                            .build()
-                        user.updateProfile(update).await()
-                    }
-                }
-                withTimeout(12_000L) {
-                    user.sendEmailVerification().await()
+                val session = withTimeout(25_000L) {
+                    repository.restSignUpWithEmail(cleanName, cleanEmail, password)
                 }
                 _uiState.update {
                     it.copy(
-                        pendingVerificationEmail = user.email ?: cleanEmail,
-                        authNotice = "تم إنشاء الحساب وإرسال رابط التفعيل إلى ${user.email ?: cleanEmail}. افتح الرسالة واضغط الرابط ثم اضغط «تحققت من بريدي — دخول الآن»."
+                        pendingVerificationEmail = session.email,
+                        authNotice = "تم إنشاء الحساب وإرسال رابط التفعيل إلى ${session.email}. افتح الرسالة واضغط الرابط ثم اضغط «تحققت من بريدي — دخول الآن»."
                     )
                 }
             } catch (cancel: CancellationException) {
@@ -482,11 +484,6 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun verifyEmailAndContinue() {
-        val user = auth.currentUser
-        if (user == null) {
-            _uiState.update { it.copy(pendingVerificationEmail = null, authError = "انتهت الجلسة، سجل الدخول بالبريد مرة أخرى.") }
-            return
-        }
         signInJob?.cancel()
         signInJob = viewModelScope.launch {
             _uiState.update {
@@ -499,13 +496,21 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             }
             var completed = false
             try {
-                withTimeout(15_000L) {
-                    user.reload().await()
-                    user.getIdToken(true).await()
+                val session = withTimeout(20_000L) {
+                    repository.restVerifyEmailAndRefresh()
                 }
-                if (user.isEmailVerified) {
+                if (session == null) {
+                    _uiState.update {
+                        it.copy(
+                            pendingVerificationEmail = null,
+                            authError = "انتهت الجلسة، سجل الدخول بالبريد مرة أخرى."
+                        )
+                    }
+                    return@launch
+                }
+                if (session.emailVerified) {
                     accountSyncJob?.cancel()
-                    syncSignedInUser(user)
+                    syncRestSignedInUser(session)
                     completed = true
                 } else {
                     _uiState.update {
@@ -531,7 +536,6 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun resendVerificationEmail() {
-        val user = auth.currentUser ?: return
         signInJob?.cancel()
         signInJob = viewModelScope.launch {
             _uiState.update {
@@ -543,11 +547,12 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             try {
-                withTimeout(15_000L) {
-                    user.sendEmailVerification().await()
+                withTimeout(20_000L) {
+                    repository.restResendVerificationEmail()
                 }
+                val targetEmail = _uiState.value.pendingVerificationEmail ?: "بريدك"
                 _uiState.update {
-                    it.copy(authNotice = "تمت إعادة إرسال رابط التفعيل إلى ${user.email ?: "بريدك"}.")
+                    it.copy(authNotice = "تمت إعادة إرسال رابط التفعيل إلى $targetEmail.")
                 }
             } catch (cancel: CancellationException) {
                 if (cancel is TimeoutCancellationException) {
@@ -564,6 +569,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun cancelPendingVerification() {
+        repository.clearAuthSession()
         auth.signOut()
         _uiState.update {
             it.copy(
@@ -593,8 +599,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             try {
-                withTimeout(15_000L) {
-                    auth.sendPasswordResetEmail(cleanEmail).await()
+                withTimeout(20_000L) {
+                    repository.restSendPasswordReset(cleanEmail)
                 }
                 _uiState.update {
                     it.copy(authNotice = "تم إرسال رابط تغيير كلمة المرور إلى $cleanEmail.")
@@ -614,31 +620,38 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun mapEmailAuthError(err: Exception): String {
-        val code = (err as? FirebaseAuthException)?.errorCode.orEmpty()
+        val restCode = (err as? FirebaseRestAuthException)?.code.orEmpty()
+        val sdkCode = (err as? FirebaseAuthException)?.errorCode.orEmpty()
+        val code = restCode.ifBlank { sdkCode }
         val msg = err.localizedMessage.orEmpty()
         return when {
-            code == "ERROR_OPERATION_NOT_ALLOWED" ||
-                msg.contains("PASSWORD_LOGIN_DISABLED", ignoreCase = true) ||
-                msg.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ->
+            code.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
+                code.contains("PASSWORD_LOGIN_DISABLED", ignoreCase = true) ||
+                msg.contains("PASSWORD_LOGIN_DISABLED", ignoreCase = true) ->
                 "تسجيل الدخول بالبريد الإلكتروني غير مفعّل بعد في Firebase. فعّل خيار Email/Password في Authentication ثم أعد المحاولة."
-            code == "ERROR_INVALID_EMAIL" ->
+            code.contains("INVALID_EMAIL", ignoreCase = true) ->
                 "صيغة البريد الإلكتروني غير صحيحة."
-            code == "ERROR_WRONG_PASSWORD" ||
-                code == "ERROR_INVALID_CREDENTIAL" ||
-                msg.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) ->
+            code.contains("WRONG_PASSWORD", ignoreCase = true) ||
+                code.contains("INVALID_PASSWORD", ignoreCase = true) ||
+                code.contains("INVALID_CREDENTIAL", ignoreCase = true) ||
+                code.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) ->
                 "البريد الإلكتروني أو كلمة المرور غير صحيحة."
-            code == "ERROR_USER_NOT_FOUND" ->
+            code.contains("USER_NOT_FOUND", ignoreCase = true) ||
+                code.contains("EMAIL_NOT_FOUND", ignoreCase = true) ->
                 "لا يوجد حساب مسجّل بهذا البريد. اختر «حساب جديد» لإنشاء حساب."
-            code == "ERROR_EMAIL_ALREADY_IN_USE" ->
+            code.contains("EMAIL_ALREADY_IN_USE", ignoreCase = true) ||
+                code.contains("EMAIL_EXISTS", ignoreCase = true) ->
                 "هذا البريد مسجّل مسبقاً. اختر «تسجيل الدخول» وأدخل كلمة المرور."
-            code == "ERROR_WEAK_PASSWORD" ->
+            code.contains("WEAK_PASSWORD", ignoreCase = true) ->
                 "كلمة المرور ضعيفة، استخدم 6 أحرف على الأقل."
-            code == "ERROR_TOO_MANY_REQUESTS" ->
+            code.contains("TOO_MANY_REQUESTS", ignoreCase = true) ||
+                code.contains("TOO_MANY_ATTEMPTS", ignoreCase = true) ->
                 "محاولات كثيرة متتالية، انتظر لحظة ثم أعد المحاولة."
             err is FirebaseNetworkException ||
+                err is UnknownHostException ||
                 msg.contains("network", ignoreCase = true) ||
                 msg.contains("resolve host", ignoreCase = true) ->
-                "تعذر الاتصال بخادم التسجيل. تحقق من الإنترنت وأعد المحاولة."
+                "تعذر الاتصال بخادم التسجيل من هذه الشبكة. تأكد من الإنترنت أو جرّب التبديل بين الواي فاي وبيانات الجوال."
             msg.isNotBlank() ->
                 "تعذر تسجيل الدخول: $msg"
             else ->
@@ -993,14 +1006,22 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun signOut() {
+        accountSyncJob?.cancel()
+        repository.clearAuthSession()
         auth.signOut()
         _uiState.update {
-            if (it.navTab == NavTab.BOOKMARKS ||
-                (it.navTab == NavTab.PROFILE && it.viewedProfileId == it.currentProfile?.uid)
+            val base = it.copy(
+                currentProfile = null,
+                isAdmin = false,
+                interactions = UserInteractions(),
+                pendingVerificationEmail = null
+            )
+            if (base.navTab == NavTab.BOOKMARKS ||
+                (base.navTab == NavTab.PROFILE && base.viewedProfileId == it.currentProfile?.uid)
             ) {
-                it.copy(navTab = NavTab.HOME, viewedProfileId = null)
+                base.copy(navTab = NavTab.HOME, viewedProfileId = null)
             } else {
-                it
+                base
             }
         }
     }
