@@ -32,8 +32,8 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerifiedSignedIn() && (
-        request.auth.token.email == 'hammadaljohani5@gmail.com' ||
+      return isSignedIn() && (
+        (isVerifiedSignedIn() && request.auth.token.email == 'hammadaljohani5@gmail.com') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -166,14 +166,14 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerifiedSignedIn()
+      allow create: if isSignedIn()
         && isValidId(userId)
         && isValidUserPrivate(incoming(), userId)
         && userId == request.auth.uid
         && incoming().role == 'member'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedSignedIn()
+      allow update: if isSignedIn()
         && isValidId(userId)
         && isValidUserPrivate(incoming(), userId)
         && incoming().uid == existing().uid
@@ -188,7 +188,7 @@ service cloud.firestore {
       match /likedPosts/{postId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(postId) && request.auth.uid == userId;
         allow list: if isSignedIn() && isValidId(userId) && resource.data.userId == request.auth.uid;
-        allow create: if isVerifiedSignedIn()
+        allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(postId)
           && userId == request.auth.uid
@@ -210,7 +210,7 @@ service cloud.firestore {
       match /repostedPosts/{postId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(postId) && request.auth.uid == userId;
         allow list: if isSignedIn() && isValidId(userId) && resource.data.userId == request.auth.uid;
-        allow create: if isVerifiedSignedIn()
+        allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(postId)
           && userId == request.auth.uid
@@ -232,7 +232,7 @@ service cloud.firestore {
       match /bookmarks/{postId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(postId) && request.auth.uid == userId;
         allow list: if isSignedIn() && isValidId(userId) && resource.data.userId == request.auth.uid;
-        allow create: if isVerifiedSignedIn()
+        allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(postId)
           && userId == request.auth.uid
@@ -247,7 +247,7 @@ service cloud.firestore {
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId) && (existing().isPublic == true || (isSignedIn() && request.auth.uid == userId) || isAdmin());
       allow list: if resource.data.isPublic == true || (isSignedIn() && resource.data.uid == request.auth.uid) || isAdmin();
-      allow create: if isVerifiedSignedIn()
+      allow create: if isSignedIn()
         && isValidId(userId)
         && isValidPublicProfile(incoming(), userId)
         && userId == request.auth.uid
@@ -258,7 +258,7 @@ service cloud.firestore {
         && incoming().postsCount == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedSignedIn()
+      allow update: if isSignedIn()
         && isValidId(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().uid == existing().uid
@@ -288,7 +288,7 @@ service cloud.firestore {
     match /posts/{postId} {
       allow get: if isValidId(postId) && (existing().visibility == 'public' || (isSignedIn() && existing().authorId == request.auth.uid) || isAdmin());
       allow list: if resource.data.visibility == 'public' || (isSignedIn() && resource.data.authorId == request.auth.uid) || isAdmin();
-      allow create: if isVerifiedSignedIn()
+      allow create: if isSignedIn()
         && isValidId(postId)
         && isValidPost(incoming(), postId)
         && incoming().authorId == request.auth.uid
@@ -305,7 +305,7 @@ service cloud.firestore {
         )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedSignedIn()
+      allow update: if isSignedIn()
         && isValidId(postId)
         && isValidPost(incoming(), postId)
         && incoming().postId == existing().postId
@@ -350,7 +350,7 @@ service cloud.firestore {
           && resource.data.postId == postId
           && exists(/databases/$(database)/documents/posts/$(postId))
           && get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public';
-        allow create: if isVerifiedSignedIn()
+        allow create: if isSignedIn()
           && isValidId(postId)
           && isValidId(commentId)
           && isValidComment(incoming(), postId, commentId)
@@ -366,7 +366,7 @@ service cloud.firestore {
     match /follows/{followId} {
       allow get: if isSignedIn() && isValidFollowId(followId) && (existing().followerId == request.auth.uid || existing().followingId == request.auth.uid);
       allow list: if isSignedIn() && (resource.data.followerId == request.auth.uid || resource.data.followingId == request.auth.uid);
-      allow create: if isVerifiedSignedIn()
+      allow create: if isSignedIn()
         && isValidFollowId(followId)
         && isValidFollow(incoming(), followId)
         && incoming().followerId == request.auth.uid

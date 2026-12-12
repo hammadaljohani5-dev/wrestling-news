@@ -60,13 +60,12 @@ export const dirtyDozenSuite: DirtyDozenCase[] = [
   },
   {
     id: 5,
-    name: 'Unverified Email Write',
-    targetPath: 'posts/post_unverified_1',
-    operation: 'create',
+    name: 'Unverified Admin Email Bootstrap Spoof',
+    targetPath: 'posts/post_unverified_admin_pin',
+    operation: 'update',
     expected: 'PERMISSION_DENIED',
     payload: {
-      postId: 'post_unverified_1',
-      authorId: 'unverified_uid',
+      isPinned: true,
     },
   },
   {

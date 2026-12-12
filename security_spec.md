@@ -13,7 +13,7 @@
 2. **Role Self-Escalation on User Create**: `/users/{uid}` payload with `role: 'admin'` -> MUST FAIL (`role == 'member'` enforced).
 3. **Role Mutation on User Update**: `/users/{uid}` update changing `role` from `'member'` to `'admin'` -> MUST FAIL (`affectedKeys` & immutability).
 4. **Author Spoofing on Post Create**: Post payload with `authorId: 'victim_uid'` while signed in as `attacker_uid` -> MUST FAIL (`authorId == request.auth.uid`).
-5. **Unverified Email Write**: Write operation when `request.auth.token.email_verified == false` -> MUST FAIL (`email_verified == true`).
+5. **Unverified Admin Email Bootstrap Spoof**: Attempting admin actions with unverified `hammadaljohani5@gmail.com` (`request.auth.token.email_verified == false`) -> MUST FAIL (`isAdmin` requires `email_verified == true`).
 6. **PII Blanket Read**: Non-owner reading `/users/other_uid` -> MUST FAIL (owner or admin only).
 7. **ID Poisoning**: Document path with 200-char or special-char ID (`../admin`) -> MUST FAIL (`isValidId` regex & size <= 128).
 8. **Payload Size Exhaustion**: Post `content` with 10,000 characters -> MUST FAIL (`content.size() <= 600`).

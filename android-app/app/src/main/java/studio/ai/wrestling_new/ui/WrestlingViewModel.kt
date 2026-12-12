@@ -116,22 +116,6 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         if (user != null) {
-            if (!user.isEmailVerified) {
-                accountSyncJob?.cancel()
-                if (signInJob?.isActive != true) {
-                    _uiState.update {
-                        it.copy(
-                            currentProfile = null,
-                            isAdmin = false,
-                            interactions = UserInteractions(),
-                            pendingVerificationEmail = user.email ?: "بريدك الإلكتروني",
-                            authLoading = false,
-                            authStep = ""
-                        )
-                    }
-                }
-                return@AuthStateListener
-            }
             if (_uiState.value.currentProfile?.uid == user.uid) return@AuthStateListener
             accountSyncJob?.cancel()
             accountSyncJob = viewModelScope.launch {
@@ -222,12 +206,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         auth.addAuthStateListener(authListener)
         val savedRest = if (auth.currentUser == null) repository.restoreAuthSession() else null
         if (savedRest != null) {
-            if (savedRest.emailVerified) {
-                accountSyncJob = viewModelScope.launch {
-                    syncRestSignedInUser(savedRest)
-                }
-            } else {
-                _uiState.update { it.copy(pendingVerificationEmail = savedRest.email) }
+            accountSyncJob = viewModelScope.launch {
+                syncRestSignedInUser(savedRest)
             }
         }
         subscribeToPosts()
@@ -356,15 +336,13 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openAuthDialog() {
-        val unverifiedEmail = auth.currentUser?.takeIf { !it.isEmailVerified }?.email
-            ?: repository.restoreAuthSession()?.takeIf { !it.emailVerified }?.email
         _uiState.update {
             it.copy(
                 showAuthDialog = true,
                 authError = null,
                 authNotice = null,
                 authStep = "",
-                pendingVerificationEmail = unverifiedEmail
+                pendingVerificationEmail = null
             )
         }
     }
@@ -409,15 +387,6 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 val session = withTimeout(25_000L) {
                     repository.restSignInWithEmail(cleanEmail, password)
                 }
-                if (!session.emailVerified) {
-                    _uiState.update {
-                        it.copy(
-                            pendingVerificationEmail = session.email,
-                            authNotice = "حسابك بانتظار التفعيل. تم إرسال رابط التفعيل إلى ${session.email}."
-                        )
-                    }
-                    return@launch
-                }
                 accountSyncJob?.cancel()
                 syncRestSignedInUser(session)
                 completed = true
@@ -453,22 +422,20 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     authLoading = true,
-                    authStep = "جاري إنشاء الحساب وإرسال رابط التفعيل...",
+                    authStep = "جاري إنشاء الحساب والدخول...",
                     authError = null,
                     authNotice = null,
                     bannerMessage = null
                 )
             }
+            var completed = false
             try {
                 val session = withTimeout(25_000L) {
                     repository.restSignUpWithEmail(cleanName, cleanEmail, password)
                 }
-                _uiState.update {
-                    it.copy(
-                        pendingVerificationEmail = session.email,
-                        authNotice = "تم إنشاء الحساب وإرسال رابط التفعيل إلى ${session.email}. افتح الرسالة واضغط الرابط ثم اضغط «تحققت من بريدي — دخول الآن»."
-                    )
-                }
+                accountSyncJob?.cancel()
+                syncRestSignedInUser(session)
+                completed = true
             } catch (cancel: CancellationException) {
                 if (cancel is TimeoutCancellationException) {
                     _uiState.update { it.copy(authError = "استغرق الاتصال وقتاً طويلاً. تحقق من الإنترنت وأعد المحاولة.") }
@@ -478,7 +445,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (err: Exception) {
                 _uiState.update { it.copy(authError = mapEmailAuthError(err)) }
             } finally {
-                _uiState.update { it.copy(authLoading = false, authStep = "") }
+                if (!completed) {
+                    _uiState.update { it.copy(authLoading = false, authStep = "") }
+                }
             }
         }
     }

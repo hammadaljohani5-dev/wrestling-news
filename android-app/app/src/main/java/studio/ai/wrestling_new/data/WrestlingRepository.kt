@@ -276,13 +276,6 @@ class WrestlingRepository(private val appContext: Context) {
             emailVerified = false
         )
         saveAuthSession(session)
-
-        postAuthJson(
-            endpoint = "accounts:sendOobCode",
-            payload = JSONObject()
-                .put("requestType", "VERIFY_EMAIL")
-                .put("idToken", idToken)
-        )
         return session
     }
 
@@ -321,17 +314,6 @@ class WrestlingRepository(private val appContext: Context) {
             emailVerified = emailVerified
         )
         saveAuthSession(session)
-
-        if (!emailVerified) {
-            runCatching {
-                postAuthJson(
-                    endpoint = "accounts:sendOobCode",
-                    payload = JSONObject()
-                        .put("requestType", "VERIFY_EMAIL")
-                        .put("idToken", idToken)
-                )
-            }
-        }
         return session
     }
 
