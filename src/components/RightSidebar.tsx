@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { BadgeCheck, Flame, Search, UserCheck, UserPlus, X } from 'lucide-react';
+import { BadgeCheck, Bot, Flame, Search, Sparkles, UserCheck, UserPlus, X } from 'lucide-react';
 import { Avatar } from './Avatar';
 import type { Post, Promotion, PublicProfile } from '../types/wrestling';
 
@@ -9,11 +9,13 @@ interface RightSidebarProps {
   posts: Post[];
   profiles: PublicProfile[];
   currentUid?: string | null;
+  isAdmin?: boolean;
   followingIds: Set<string>;
   onSelectPromotion: (promo: Promotion | 'ALL') => void;
   onSelectHashtag: (tag: string) => void;
   onSelectProfile: (uid: string) => void;
   onToggleFollow: (targetUid: string) => void;
+  onOpenAiNewsroom?: () => void;
 }
 
 export function RightSidebar({
@@ -22,11 +24,13 @@ export function RightSidebar({
   posts,
   profiles,
   currentUid,
+  isAdmin = false,
   followingIds,
   onSelectPromotion,
   onSelectHashtag,
   onSelectProfile,
   onToggleFollow,
+  onOpenAiNewsroom,
 }: RightSidebarProps) {
   // Compute real trending hashtags from active posts + standard wrestling tags
   const trendingTags = useMemo(() => {
@@ -86,10 +90,31 @@ export function RightSidebar({
         )}
       </div>
 
+      {/* Admin AI Reporters Card */}
+      {isAdmin && onOpenAiNewsroom && (
+        <section className="app-card-shape border border-sky-500/30 bg-sky-500/5 p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-sky-400">
+            <Bot className="w-4 h-4 shrink-0" />
+            <h3 className="text-sm font-bold">مراسلو الذكاء الاصطناعي</h3>
+          </div>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            انشر أخبار وتحليلات المصارعة تلقائياً عبر حسابات الذكاء الاصطناعي الأربعة.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenAiNewsroom}
+            className="w-full min-h-[38px] px-3 app-btn-shape border border-[var(--app-accent-border)] bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>نشر أخبار الذكاء الاصطناعي</span>
+          </button>
+        </section>
+      )}
+
       {/* Promotions Activity Card */}
-      <section className="rounded-2xl border border-zinc-200 dark:border-zinc-800/80 bg-white dark:bg-[#12141A] p-4 space-y-3">
+      <section className="app-card-shape border border-zinc-200 dark:border-zinc-800/80 bg-white dark:bg-[#12141A] p-4 space-y-3">
         <div className="flex items-center gap-2">
-          <Flame className="w-4 h-4 text-[var(--app-accent)]" />
+          <Flame className="w-4 h-4 text-[var(--app-accent-ink)]" />
           <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
             الترند في عالم المصارعة
           </h3>
@@ -155,6 +180,11 @@ export function RightSidebar({
                           {acc.displayName}
                         </span>
                         {acc.isVerified && <BadgeCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
+                        {acc.isAiBot && (
+                          <span className="px-1 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[9px] font-bold shrink-0">
+                            AI
+                          </span>
+                        )}
                       </div>
                       <span className="block text-xs text-zinc-500 font-mono-tabular truncate" dir="ltr">
                         @{acc.handle}

@@ -19,6 +19,10 @@ service cloud.firestore {
       return color is string && color.size() == 7 && color.matches('^#[0-9A-Fa-f]{6}$');
     }
 
+    function isValidUidList(arr) {
+      return arr is list && arr.size() <= 100 && (arr.size() == 0 || arr[0] is string);
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -63,7 +67,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'displayName', 'handle', 'bio', 'avatarUrl',
-          'favoritePromotion', 'isVerified', 'isPublic',
+          'favoritePromotion', 'isVerified', 'isPublic', 'isAiBot',
           'followersCount', 'followingCount', 'postsCount',
           'createdAt', 'updatedAt'
         ])
@@ -76,6 +80,7 @@ service cloud.firestore {
         && data.favoritePromotion is string && data.favoritePromotion in ['WWE', 'AEW', 'NXT', 'NJPW', 'TNA', 'ALL']
         && data.isVerified is bool
         && data.isPublic is bool
+        && (!('isAiBot' in data) || data.isAiBot is bool)
         && data.followersCount is int && data.followersCount >= 0
         && data.followingCount is int && data.followingCount >= 0
         && data.postsCount is int && data.postsCount >= 0
@@ -92,9 +97,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'postId', 'authorId', 'authorName', 'authorHandle', 'authorAvatar', 'authorVerified',
-          'content', 'promotion', 'category', 'clipUrl', 'clipType', 'mediaPosterUrl',
-          'communityId', 'communityName',
-          'visibility', 'likesCount', 'repostsCount', 'commentsCount', 'isPinned',
+          'authorIsAi', 'content', 'promotion', 'category', 'clipUrl', 'clipType', 'mediaPosterUrl',
+          'communityId', 'communityName', 'visibility', 'allowedUserIds',
+          'likesCount', 'repostsCount', 'commentsCount', 'isPinned',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.postId)
@@ -104,6 +109,7 @@ service cloud.firestore {
         && data.authorHandle is string && data.authorHandle.size() >= 2 && data.authorHandle.size() <= 32 && data.authorHandle.matches('^[a-zA-Z0-9_]+$')
         && data.authorAvatar is string && data.authorAvatar.size() <= 45000
         && data.authorVerified is bool
+        && (!('authorIsAi' in data) || data.authorIsAi is bool)
         && data.content is string && data.content.size() >= 1 && data.content.size() <= 600
         && data.promotion is string && data.promotion in ['WWE', 'AEW', 'NXT', 'NJPW', 'TNA', 'عام']
         && data.category is string && data.category in ['breaking', 'clip', 'analysis', 'rumor']
@@ -112,7 +118,8 @@ service cloud.firestore {
         && data.mediaPosterUrl is string && data.mediaPosterUrl.size() <= 500
         && (!('communityId' in data) || (data.communityId is string && data.communityId.size() <= 128 && (data.communityId == '' || isValidId(data.communityId))))
         && (!('communityName' in data) || (data.communityName is string && data.communityName.size() <= 60))
-        && data.visibility is string && data.visibility == 'public'
+        && data.visibility is string && data.visibility in ['public', 'community']
+        && (!('allowedUserIds' in data) || isValidUidList(data.allowedUserIds))
         && data.likesCount is int && data.likesCount >= 0
         && data.repostsCount is int && data.repostsCount >= 0
         && data.commentsCount is int && data.commentsCount >= 0
@@ -169,9 +176,9 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'communityId', 'name', 'description', 'promotion', 'accentColor', 'bannerUrl',
-          'creatorId', 'creatorName', 'visibility', 'membersCount', 'postsCount',
-          'createdAt', 'updatedAt'
+          'communityId', 'name', 'description', 'promotion', 'accentColor', 'avatarUrl', 'bannerUrl',
+          'fontStyle', 'cardStyle', 'creatorId', 'creatorName', 'visibility', 'allowedUserIds',
+          'membersCount', 'postsCount', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.communityId)
         && data.communityId == communityId
@@ -179,10 +186,14 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 240
         && data.promotion is string && data.promotion in ['WWE', 'AEW', 'NXT', 'NJPW', 'TNA', 'عام']
         && isValidHexColor(data.accentColor)
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 45000))
         && data.bannerUrl is string && data.bannerUrl.size() <= 45000
+        && (!('fontStyle' in data) || (data.fontStyle is string && data.fontStyle in ['default', 'display', 'classic', 'mono']))
+        && (!('cardStyle' in data) || (data.cardStyle is string && data.cardStyle in ['rounded', 'sharp', 'banner', 'glass']))
         && isValidId(data.creatorId)
         && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 60
-        && data.visibility is string && data.visibility == 'public'
+        && data.visibility is string && data.visibility in ['private', 'public']
+        && (!('allowedUserIds' in data) || isValidUidList(data.allowedUserIds))
         && data.membersCount is int && data.membersCount >= 0
         && data.postsCount is int && data.postsCount >= 0
         && data.createdAt is timestamp
@@ -301,10 +312,16 @@ service cloud.firestore {
             (
               exists(/databases/$(database)/documents/communities/$(communityId))
               && incoming().role == 'member'
+              && (
+                isAdmin() ||
+                get(/databases/$(database)/documents/communities/$(communityId)).data.visibility == 'public' ||
+                request.auth.uid in get(/databases/$(database)/documents/communities/$(communityId)).data.allowedUserIds
+              )
               && getAfter(/databases/$(database)/documents/communities/$(communityId)).data.membersCount == get(/databases/$(database)/documents/communities/$(communityId)).data.membersCount + 1
             ) ||
             (
-              !exists(/databases/$(database)/documents/communities/$(communityId))
+              isAdmin()
+              && !exists(/databases/$(database)/documents/communities/$(communityId))
               && existsAfter(/databases/$(database)/documents/communities/$(communityId))
               && getAfter(/databases/$(database)/documents/communities/$(communityId)).data.creatorId == request.auth.uid
               && incoming().role == 'owner'
@@ -328,14 +345,20 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(userId)
         && isValidPublicProfile(incoming(), userId)
-        && userId == request.auth.uid
-        && incoming().isVerified == false
-        && incoming().isPublic == true
-        && incoming().followersCount == 0
-        && incoming().followingCount == 0
-        && incoming().postsCount == 0
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            userId == request.auth.uid
+            && incoming().isVerified == false
+            && (!('isAiBot' in incoming()) || incoming().isAiBot == false)
+            && incoming().isPublic == true
+            && incoming().followersCount == 0
+            && incoming().followingCount == 0
+            && incoming().postsCount == 0
+          )
+        );
       allow update: if isSignedIn()
         && isValidId(userId)
         && isValidPublicProfile(incoming(), userId)
@@ -364,13 +387,23 @@ service cloud.firestore {
     }
 
     match /communities/{communityId} {
-      allow get: if isValidId(communityId) && (existing().visibility == 'public' || (isSignedIn() && existing().creatorId == request.auth.uid) || isAdmin());
-      allow list: if resource.data.visibility == 'public' || (isSignedIn() && resource.data.creatorId == request.auth.uid) || isAdmin();
-      allow create: if isSignedIn()
+      allow get: if isValidId(communityId) && (
+        isAdmin() ||
+        existing().visibility == 'public' ||
+        (isSignedIn() && request.auth.uid in existing().allowedUserIds)
+      );
+      allow list: if isAdmin() ||
+        resource.data.visibility == 'public' ||
+        (isSignedIn() && request.auth.uid in resource.data.allowedUserIds);
+      allow create: if isAdmin()
         && isValidId(communityId)
         && isValidCommunity(incoming(), communityId)
         && incoming().creatorId == request.auth.uid
-        && incoming().visibility == 'public'
+        && 'avatarUrl' in incoming()
+        && 'fontStyle' in incoming()
+        && 'cardStyle' in incoming()
+        && 'allowedUserIds' in incoming()
+        && request.auth.uid in incoming().allowedUserIds
         && incoming().postsCount == 0
         && incoming().membersCount == 1
         && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/joinedCommunities/$(communityId))
@@ -385,10 +418,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          // Action: Creator Info Edit
-          (existing().creatorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'promotion', 'accentColor', 'bannerUrl', 'updatedAt'])) ||
-          // Action: Atomic Join / Leave Community Sync
-          (incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) && (
+          // Action: Atomic Join / Leave Community Sync (only for authorized users or public communities)
+          ((existing().visibility == 'public' || request.auth.uid in existing().allowedUserIds) && incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) && (
             (incoming().membersCount == existing().membersCount + 1
               && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/joinedCommunities/$(communityId))
               && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/joinedCommunities/$(communityId))) ||
@@ -396,32 +427,48 @@ service cloud.firestore {
               && exists(/databases/$(database)/documents/users/$(request.auth.uid)/joinedCommunities/$(communityId))
               && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/joinedCommunities/$(communityId)))
           )) ||
-          // Action: Community Post Counter Sync
-          (incoming().diff(existing()).affectedKeys().hasOnly(['postsCount', 'updatedAt']) && (
+          // Action: Community Post Counter Sync (only for authorized users or public communities)
+          ((existing().visibility == 'public' || request.auth.uid in existing().allowedUserIds) && incoming().diff(existing()).affectedKeys().hasOnly(['postsCount', 'updatedAt']) && (
             incoming().postsCount == existing().postsCount + 1 ||
             (existing().postsCount > 0 && incoming().postsCount == existing().postsCount - 1)
           ))
         );
-      allow delete: if isSignedIn() && isValidId(communityId) && (existing().creatorId == request.auth.uid || isAdmin());
+      allow delete: if isAdmin() && isValidId(communityId);
     }
 
     match /posts/{postId} {
-      allow get: if isValidId(postId) && (existing().visibility == 'public' || (isSignedIn() && existing().authorId == request.auth.uid) || isAdmin());
-      allow list: if resource.data.visibility == 'public' || (isSignedIn() && resource.data.authorId == request.auth.uid) || isAdmin();
+      allow get: if isValidId(postId) && (
+        existing().visibility == 'public' ||
+        isAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
+        (isSignedIn() && request.auth.uid in existing().allowedUserIds)
+      );
+      allow list: if resource.data.visibility == 'public' ||
+        isAdmin() ||
+        (isSignedIn() && resource.data.authorId == request.auth.uid) ||
+        (isSignedIn() && request.auth.uid in resource.data.allowedUserIds);
       allow create: if isSignedIn()
         && isValidId(postId)
         && isValidPost(incoming(), postId)
-        && incoming().authorId == request.auth.uid
-        && incoming().visibility == 'public'
+        && (incoming().authorId == request.auth.uid || isAdmin())
         && incoming().likesCount == 0
         && incoming().repostsCount == 0
         && incoming().commentsCount == 0
         && (incoming().isPinned == false || isAdmin())
         && (
-          !('communityId' in incoming()) ||
-          incoming().communityId == '' ||
           (
+            (!('communityId' in incoming()) || incoming().communityId == '') &&
+            incoming().visibility == 'public'
+          ) ||
+          (
+            'communityId' in incoming() &&
+            incoming().communityId != '' &&
             exists(/databases/$(database)/documents/communities/$(incoming().communityId)) &&
+            (
+              isAdmin() ||
+              get(/databases/$(database)/documents/communities/$(incoming().communityId)).data.visibility == 'public' ||
+              request.auth.uid in get(/databases/$(database)/documents/communities/$(incoming().communityId)).data.allowedUserIds
+            ) &&
             getAfter(/databases/$(database)/documents/communities/$(incoming().communityId)).data.postsCount == get(/databases/$(database)/documents/communities/$(incoming().communityId)).data.postsCount + 1
           )
         )
@@ -473,11 +520,19 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow get: if isValidId(postId) && isValidId(commentId)
           && exists(/databases/$(database)/documents/posts/$(postId))
-          && get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public';
+          && (
+            get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+            isAdmin() ||
+            (isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/posts/$(postId)).data.allowedUserIds)
+          );
         allow list: if isValidId(postId)
           && resource.data.postId == postId
           && exists(/databases/$(database)/documents/posts/$(postId))
-          && get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public';
+          && (
+            get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+            isAdmin() ||
+            (isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/posts/$(postId)).data.allowedUserIds)
+          );
         allow create: if isSignedIn()
           && isValidId(postId)
           && isValidId(commentId)

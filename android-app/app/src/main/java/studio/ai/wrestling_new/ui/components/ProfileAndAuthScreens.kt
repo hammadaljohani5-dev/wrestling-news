@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -100,6 +101,7 @@ import studio.ai.wrestling_new.data.WrestlingLimits
 import studio.ai.wrestling_new.data.formatCountAr
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
 import studio.ai.wrestling_new.ui.theme.EmeraldAction
+import studio.ai.wrestling_new.ui.theme.SkyReply
 import studio.ai.wrestling_new.ui.theme.appAccent
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -390,6 +392,33 @@ fun ProfileScreen(
                                 tint = ChampionshipGold,
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                        if (viewedProfile.isAiBot || viewedProfile.uid.startsWith("ai_")) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = SkyReply.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, SkyReply.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = SkyReply,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        text = "AI",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = SkyReply
+                                    )
+                                }
+                            }
                         }
                     }
 

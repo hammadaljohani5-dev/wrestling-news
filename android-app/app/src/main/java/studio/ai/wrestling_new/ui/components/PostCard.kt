@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
@@ -63,7 +64,9 @@ import studio.ai.wrestling_new.data.formatRelativeTimeAr
 import studio.ai.wrestling_new.data.resolveMediaUrl
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
 import studio.ai.wrestling_new.ui.theme.EmeraldAction
+import studio.ai.wrestling_new.ui.theme.SkyReply
 import studio.ai.wrestling_new.ui.theme.appAccent
+import studio.ai.wrestling_new.ui.theme.appAppearance
 
 @Composable
 fun UserAvatar(
@@ -147,13 +150,15 @@ fun PostCard(
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.appAccent
+    val appearance = MaterialTheme.appAppearance
     val context = LocalContext.current
     val canDelete = currentUid != null && (currentUid == post.authorId || isAdmin)
+    val isAiPost = post.authorIsAi || post.authorId.startsWith("ai_")
     val categoryLabel = remember(post.category) { PostCategory.fromWire(post.category).label }
     val timeLabel = remember(post.createdAt) { formatRelativeTimeAr(post.createdAt) }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(appearance.cardRadiusDp.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
@@ -256,6 +261,33 @@ fun PostCard(
                                         tint = ChampionshipGold,
                                         modifier = Modifier.size(15.dp)
                                     )
+                                }
+                                if (isAiPost) {
+                                    Spacer(Modifier.width(5.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = SkyReply.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, SkyReply.copy(alpha = 0.4f))
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = SkyReply,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Text(
+                                                text = "AI",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = SkyReply
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             FlowRow(

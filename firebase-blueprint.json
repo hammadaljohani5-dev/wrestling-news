@@ -72,6 +72,9 @@
         "isPublic": {
           "type": "boolean"
         },
+        "isAiBot": {
+          "type": "boolean"
+        },
         "followersCount": {
           "type": "number"
         },
@@ -141,6 +144,9 @@
         "authorVerified": {
           "type": "boolean"
         },
+        "authorIsAi": {
+          "type": "boolean"
+        },
         "content": {
           "type": "string",
           "minLength": 1,
@@ -176,7 +182,14 @@
         },
         "visibility": {
           "type": "string",
-          "enum": ["public"]
+          "enum": ["public", "community"]
+        },
+        "allowedUserIds": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string"
+          }
         },
         "likesCount": {
           "type": "number"
@@ -336,7 +349,7 @@
     },
     "Community": {
       "title": "Community",
-      "description": "X-style wrestling community room for discussions and clips.",
+      "description": "Admin-managed wrestling community with custom appearance and restricted access.",
       "type": "object",
       "properties": {
         "communityId": {
@@ -364,9 +377,21 @@
           "maxLength": 7,
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 45000
+        },
         "bannerUrl": {
           "type": "string",
           "maxLength": 45000
+        },
+        "fontStyle": {
+          "type": "string",
+          "enum": ["default", "display", "classic", "mono"]
+        },
+        "cardStyle": {
+          "type": "string",
+          "enum": ["rounded", "sharp", "banner", "glass"]
         },
         "creatorId": {
           "type": "string",
@@ -381,7 +406,14 @@
         },
         "visibility": {
           "type": "string",
-          "enum": ["public"]
+          "enum": ["private", "public"]
+        },
+        "allowedUserIds": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string"
+          }
         },
         "membersCount": {
           "type": "number"

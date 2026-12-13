@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   Bookmark,
+  Bot,
   Clapperboard,
   Compass,
   Eye,
@@ -47,14 +48,17 @@ import {
 } from './lib/firebase';
 import {
   applyAccentTheme,
+  applyAppAppearance,
   deleteWrestlingPost,
   ensureUserAccount,
   fetchPublicProfile,
   fetchPublicProfiles,
   fetchUserInteractions,
+  generateAndPublishAiNews,
   publishStarterCommunities,
   publishStarterWrestlingPack,
   subscribeCommunities,
+  subscribeCommunityPosts,
   subscribePublicPosts,
   toggleBookmarkPost,
   toggleFollowUser,
@@ -64,7 +68,11 @@ import {
   toggleRepostPost,
 } from './lib/wrestlingService';
 import {
+  AI_REPORTER_PERSONAS,
   formatCountAr,
+  type AppFontStyle,
+  type AppShapeStyle,
+  type BottomNavStyle,
   type Community,
   type FeedFilterTab,
   type NavTab,
@@ -91,6 +99,7 @@ function WrestlingNewsApp() {
   const [authModalInfo, setAuthModalInfo] = useState<string | null>(null);
 
   const [posts, setPosts] = useState<Post[]>([]);
+  const [communityPrivatePosts, setCommunityPrivatePosts] = useState<Post[]>([]);
   const [postsLoading, setPostsLoading] = useState(true);
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
@@ -120,13 +129,37 @@ function WrestlingNewsApp() {
   const [seedingStarter, setSeedingStarter] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiReporterId, setAiReporterId] = useState<string>('all');
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiCount, setAiCount] = useState(3);
+  const [aiTargetCommunityId, setAiTargetCommunityId] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiStatus, setAiStatus] = useState<string | null>(null);
+
   const [isDark, setIsDark] = useState<boolean>(() => {
     const saved = localStorage.getItem('wn_theme');
     return saved ? saved === 'dark' : true;
   });
 
   const [accentColor, setAccentColor] = useState<string>(() =>
-    applyAccentTheme(localStorage.getItem('wn_accent_color') || '#DC2626')
+    applyAccentTheme(localStorage.getItem('wn_accent_color') || '#DC2626', isDark)
+  );
+  const [appFont, setAppFont] = useState<AppFontStyle>(() => {
+    const saved = localStorage.getItem('wn_font_style') as AppFontStyle | null;
+    return saved && ['default', 'display', 'classic', 'mono'].includes(saved) ? saved : 'default';
+  });
+  const [appShape, setAppShape] = useState<AppShapeStyle>(() => {
+    const saved = localStorage.getItem('wn_shape_style') as AppShapeStyle | null;
+    return saved && ['rounded', 'sharp', 'pill'].includes(saved) ? saved : 'rounded';
+  });
+  const [bottomNavStyle, setBottomNavStyle] = useState<BottomNavStyle>(() => {
+    const saved = localStorage.getItem('wn_bottom_style') as BottomNavStyle | null;
+    return saved && ['glass', 'solid', 'accent'].includes(saved) ? saved : 'glass';
+  });
+  const [showBottomBookmarks, setShowBottomBookmarks] = useState<boolean>(
+    () => localStorage.getItem('wn_bottom_bookmarks') === 'true'
   );
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
 
@@ -136,9 +169,23 @@ function WrestlingNewsApp() {
   }, [isDark]);
 
   useEffect(() => {
-    const valid = applyAccentTheme(accentColor);
+    const valid = applyAccentTheme(accentColor, isDark);
     localStorage.setItem('wn_accent_color', valid);
-  }, [accentColor]);
+  }, [accentColor, isDark]);
+
+  useEffect(() => {
+    applyAppAppearance(appFont, appShape);
+    localStorage.setItem('wn_font_style', appFont);
+    localStorage.setItem('wn_shape_style', appShape);
+  }, [appFont, appShape]);
+
+  useEffect(() => {
+    localStorage.setItem('wn_bottom_style', bottomNavStyle);
+  }, [bottomNavStyle]);
+
+  useEffect(() => {
+    localStorage.setItem('wn_bottom_bookmarks', showBottomBookmarks ? 'true' : 'false');
+  }, [showBottomBookmarks]);
 
   // Subscribe to Firebase Auth state
   useEffect(() => {
@@ -193,6 +240,8 @@ function WrestlingNewsApp() {
     );
 
     const unsubscribeCommunities = subscribeCommunities(
+      isAdmin,
+      currentProfile?.uid || null,
       (list) => {
         setCommunities(list);
       },
@@ -211,7 +260,23 @@ function WrestlingNewsApp() {
       unsubscribePosts();
       unsubscribeCommunities();
     };
-  }, [authReady, currentProfile?.uid]);
+  }, [authReady, currentProfile?.uid, isAdmin]);
+
+  // Subscribe to selected community's private posts when viewing a community
+  useEffect(() => {
+    if (!authReady || !selectedCommunityId) {
+      setCommunityPrivatePosts([]);
+      return;
+    }
+    const unsub = subscribeCommunityPosts(
+      selectedCommunityId,
+      isAdmin,
+      currentProfile?.uid || null,
+      (list) => setCommunityPrivatePosts(list),
+      () => setCommunityPrivatePosts([])
+    );
+    return unsub;
+  }, [authReady, selectedCommunityId, isAdmin, currentProfile?.uid]);
 
   // Ensure viewed author profile is fetched fresh when opened
   useEffect(() => {
@@ -478,6 +543,31 @@ function WrestlingNewsApp() {
     }
   };
 
+  const handleGenerateAiNews = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    setAiError(null);
+    setAiStatus(null);
+    setAiBusy(true);
+    try {
+      const targetComm = communities.find((c) => c.communityId === aiTargetCommunityId) || null;
+      const countPublished = await generateAndPublishAiNews({
+        reporterId: aiReporterId,
+        topic: aiTopic,
+        count: aiCount,
+        community: targetComm,
+      });
+      setAiStatus(`تم توليد ونشر ${countPublished} أخبار عبر حسابات الذكاء الاصطناعي بنجاح.`);
+      setAiTopic('');
+      const refreshedProfiles = await fetchPublicProfiles(30);
+      setProfiles(refreshedProfiles);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'تعذر نشر أخبار الذكاء الاصطناعي.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const handleSelectAuthor = (authorId: string) => {
     setViewedProfileId(authorId);
     setNavTab('profile');
@@ -545,9 +635,16 @@ function WrestlingNewsApp() {
     [posts, bookmarkedIds]
   );
 
+  const allLoadedPosts = useMemo(() => {
+    const merged = new Map<string, Post>();
+    for (const p of posts) merged.set(p.postId, p);
+    for (const p of communityPrivatePosts) merged.set(p.postId, p);
+    return Array.from(merged.values());
+  }, [posts, communityPrivatePosts]);
+
   const activeCommentPost = useMemo(
-    () => posts.find((p) => p.postId === activeCommentPostId) || null,
-    [posts, activeCommentPostId]
+    () => allLoadedPosts.find((p) => p.postId === activeCommentPostId) || null,
+    [allLoadedPosts, activeCommentPostId]
   );
 
   const viewedProfile: PublicProfile | null = useMemo(() => {
@@ -557,7 +654,7 @@ function WrestlingNewsApp() {
     if (currentProfile && targetUid === currentProfile.uid) return currentProfile;
     const found = profiles.find((p) => p.uid === targetUid);
     if (found) return found;
-    const fromPost = posts.find((p) => p.authorId === targetUid);
+    const fromPost = allLoadedPosts.find((p) => p.authorId === targetUid);
     if (fromPost) {
       return {
         uid: fromPost.authorId,
@@ -568,13 +665,14 @@ function WrestlingNewsApp() {
         favoritePromotion: 'WWE',
         isVerified: fromPost.authorVerified,
         isPublic: true,
+        isAiBot: fromPost.authorIsAi,
         followersCount: 0,
         followingCount: 0,
-        postsCount: posts.filter((p) => p.authorId === targetUid).length,
+        postsCount: allLoadedPosts.filter((p) => p.authorId === targetUid).length,
       };
     }
     return null;
-  }, [navTab, viewedProfileId, currentProfile, profiles, posts]);
+  }, [navTab, viewedProfileId, currentProfile, profiles, allLoadedPosts]);
 
   const desktopNavItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'home', label: 'الرئيسية', icon: Home },
@@ -585,13 +683,22 @@ function WrestlingNewsApp() {
     { id: 'profile', label: 'ملفي', icon: UserIcon },
   ];
 
-  const mobileNavItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'home', label: 'الرئيسية', icon: Home },
-    { id: 'explore', label: 'استكشف', icon: Compass },
-    { id: 'communities', label: 'المجتمعات', icon: Users },
-    { id: 'clips', label: 'اللقطات', icon: Clapperboard },
-    { id: 'profile', label: 'ملفي', icon: UserIcon },
-  ];
+  const mobileNavItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = showBottomBookmarks
+    ? [
+        { id: 'home', label: 'الرئيسية', icon: Home },
+        { id: 'explore', label: 'استكشف', icon: Compass },
+        { id: 'communities', label: 'المجتمعات', icon: Users },
+        { id: 'clips', label: 'اللقطات', icon: Clapperboard },
+        { id: 'bookmarks', label: 'المحفوظات', icon: Bookmark },
+        { id: 'profile', label: 'ملفي', icon: UserIcon },
+      ]
+    : [
+        { id: 'home', label: 'الرئيسية', icon: Home },
+        { id: 'explore', label: 'استكشف', icon: Compass },
+        { id: 'communities', label: 'المجتمعات', icon: Users },
+        { id: 'clips', label: 'اللقطات', icon: Clapperboard },
+        { id: 'profile', label: 'ملفي', icon: UserIcon },
+      ];
 
   return (
     <div
@@ -616,11 +723,26 @@ function WrestlingNewsApp() {
 
         <div className="flex items-center gap-1.5 shrink-0">
           <PWAInstallButton compact />
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setAiError(null);
+                setAiStatus(null);
+                setAiModalOpen(true);
+              }}
+              aria-label="أخبار الذكاء الاصطناعي"
+              title="أخبار الذكاء الاصطناعي"
+              className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-sky-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+            >
+              <Bot className="w-4 h-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setColorPickerOpen(true)}
-            aria-label="لون التطبيق"
-            className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--app-accent)] hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+            aria-label="تخصيص المظهر واللون"
+            className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--app-accent-ink)] hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
           >
             <Palette className="w-4 h-4" />
           </button>
@@ -704,7 +826,7 @@ function WrestlingNewsApp() {
                         : 'font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900 hover:text-zinc-900 dark:hover:text-zinc-100'
                     }`}
                   >
-                    <Icon className={`w-5 h-5 shrink-0 ${active ? 'text-[var(--app-accent)]' : ''}`} />
+                    <Icon className={`w-5 h-5 shrink-0 ${active ? 'text-[var(--app-accent-ink)]' : ''}`} />
                     <span className="hidden xl:inline">{item.label}</span>
                   </button>
                 );
@@ -725,23 +847,37 @@ function WrestlingNewsApp() {
                   communityId: navTab === 'communities' ? selectedCommunityId || undefined : undefined,
                 });
               }}
-              className="w-full min-h-[46px] px-4 rounded-xl bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full min-h-[46px] px-4 app-btn-shape border border-[var(--app-accent-border)] bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Feather className="w-5 h-5 shrink-0" />
               <span className="hidden xl:inline">نشر خبر أو لقطة</span>
             </button>
           </div>
 
-          {/* Bottom Controls: Install, Accent Color, Theme + Auth */}
+          {/* Bottom Controls: Install, AI News, Appearance, Theme + Auth */}
           <div className="space-y-2">
             <PWAInstallButton />
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAiError(null);
+                  setAiStatus(null);
+                  setAiModalOpen(true);
+                }}
+                className="w-full flex items-center justify-center xl:justify-start gap-3 min-h-[42px] px-3 rounded-xl text-xs font-semibold text-sky-400 hover:bg-sky-500/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Bot className="w-4 h-4 shrink-0" />
+                <span className="hidden xl:inline">أخبار الذكاء الاصطناعي</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setColorPickerOpen(true)}
               className="w-full flex items-center justify-center xl:justify-start gap-3 min-h-[42px] px-3 rounded-xl text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Palette className="w-4 h-4 text-[var(--app-accent)] shrink-0" />
-              <span className="hidden xl:inline">تخصيص لون التطبيق</span>
+              <Palette className="w-4 h-4 text-[var(--app-accent-ink)] shrink-0" />
+              <span className="hidden xl:inline">المظهر والألوان والخيارات</span>
             </button>
             <button
               type="button"
@@ -1029,6 +1165,8 @@ function WrestlingNewsApp() {
               joinedCommunityIds={joinedCommunityIds}
               selectedCommunityId={selectedCommunityId}
               posts={posts}
+              communityPrivatePosts={communityPrivatePosts}
+              profiles={profiles}
               currentProfile={currentProfile}
               isAdmin={isAdmin}
               likedIds={likedIds}
@@ -1041,6 +1179,11 @@ function WrestlingNewsApp() {
                   prev.some((c) => c.communityId === created.communityId) ? prev : [created, ...prev]
                 );
                 setJoinedCommunityIds((prev) => new Set(prev).add(created.communityId));
+              }}
+              onCommunityUpdated={(updated) => {
+                setCommunities((prev) =>
+                  prev.map((c) => (c.communityId === updated.communityId ? updated : c))
+                );
               }}
               onSeedCommunities={handleSeedCommunities}
               onComposeInCommunity={(community) =>
@@ -1188,6 +1331,7 @@ function WrestlingNewsApp() {
           posts={posts}
           profiles={profiles}
           currentUid={currentProfile?.uid}
+          isAdmin={isAdmin}
           followingIds={followingIds}
           onSelectPromotion={(promo) => {
             setSelectedPromotion(promo);
@@ -1196,6 +1340,11 @@ function WrestlingNewsApp() {
           onSelectHashtag={handleSelectHashtag}
           onSelectProfile={handleSelectAuthor}
           onToggleFollow={handleToggleFollow}
+          onOpenAiNewsroom={() => {
+            setAiError(null);
+            setAiStatus(null);
+            setAiModalOpen(true);
+          }}
         />
       </div>
 
@@ -1214,16 +1363,34 @@ function WrestlingNewsApp() {
           });
         }}
         aria-label="نشر خبر أو لقطة"
-        className="md:hidden fixed bottom-[72px] left-4 z-30 w-12 h-12 rounded-full bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] shadow-lg flex items-center justify-center cursor-pointer"
+        className="md:hidden fixed bottom-[72px] left-4 z-30 w-12 h-12 rounded-full border border-[var(--app-accent-border)] bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] shadow-lg flex items-center justify-center cursor-pointer"
       >
         <Feather className="w-5 h-5" />
       </button>
 
-      {/* Mobile Fixed Bottom Nav (5 items: Home, Explore, Communities, Clips, Profile) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white/95 dark:bg-[#0A0B0E]/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-5 items-center">
+      {/* Mobile Fixed Bottom Nav (Customizable Options & Appearance) */}
+      <nav
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 border-t grid ${
+          showBottomBookmarks ? 'grid-cols-6' : 'grid-cols-5'
+        } items-center ${
+          bottomNavStyle === 'accent'
+            ? 'bg-[var(--app-accent)] border-[var(--app-accent-border)] text-[var(--app-accent-on)]'
+            : bottomNavStyle === 'solid'
+              ? 'bg-white dark:bg-[#050608] border-zinc-200 dark:border-zinc-800'
+              : 'bg-white/95 dark:bg-[#0A0B0E]/95 backdrop-blur-md border-zinc-200 dark:border-zinc-800'
+        }`}
+      >
         {mobileNavItems.map((item) => {
           const Icon = item.icon;
           const active = navTab === item.id;
+          const itemToneClass =
+            bottomNavStyle === 'accent'
+              ? active
+                ? 'text-[var(--app-accent-on)] font-bold opacity-100'
+                : 'text-[var(--app-accent-on)] opacity-70'
+              : active
+                ? 'text-[var(--app-accent-ink)] font-bold'
+                : 'text-zinc-500';
           return (
             <button
               key={item.id}
@@ -1241,9 +1408,7 @@ function WrestlingNewsApp() {
                 }
                 setNavTab(item.id);
               }}
-              className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-                active ? 'text-[var(--app-accent)] font-bold' : 'text-zinc-500'
-              }`}
+              className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${itemToneClass}`}
             >
               <Icon className="w-5 h-5" />
               <span className="text-[10px] whitespace-nowrap">{item.label}</span>
@@ -1272,13 +1437,151 @@ function WrestlingNewsApp() {
         onRequireAuth={requireAuth}
       />
 
-      {/* Accent Color Picker Modal */}
+      {/* Appearance, Black/Color, Font, Shape & Bottom Options Modal */}
       <ColorPickerModal
         open={colorPickerOpen}
         currentColor={accentColor}
+        currentFont={appFont}
+        currentShape={appShape}
+        currentBottomStyle={bottomNavStyle}
+        showBottomBookmarks={showBottomBookmarks}
         onClose={() => setColorPickerOpen(false)}
         onSelectColor={(hex) => setAccentColor(hex)}
+        onSelectFont={(font) => setAppFont(font)}
+        onSelectShape={(shape) => setAppShape(shape)}
+        onSelectBottomStyle={(style) => setBottomNavStyle(style)}
+        onToggleBottomBookmarks={(show) => setShowBottomBookmarks(show)}
       />
+
+      {/* Admin AI Newsroom Modal */}
+      {aiModalOpen && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setAiModalOpen(false)}
+        >
+          <form
+            onSubmit={handleGenerateAiNews}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#12141A] p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Bot className="w-5 h-5 text-sky-400" />
+                <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+                  نشر أخبار حسابات الذكاء الاصطناعي
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(false)}
+                aria-label="إغلاق"
+                className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-500 mb-1">
+                  حساب المراسل الآلي
+                </label>
+                <select
+                  value={aiReporterId}
+                  onChange={(e) => setAiReporterId(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 py-2.5 text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[var(--app-accent-border)]"
+                >
+                  <option value="all">جميع حسابات الذكاء الاصطناعي (متنوع)</option>
+                  {AI_REPORTER_PERSONAS.map((bot) => (
+                    <option key={bot.uid} value={bot.uid}>
+                      {bot.displayName} (@{bot.handle})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-500 mb-1">
+                  موضوع التغطية (اختياري)
+                </label>
+                <input
+                  type="text"
+                  maxLength={180}
+                  value={aiTopic}
+                  onChange={(e) => setAiTopic(e.target.value)}
+                  placeholder="مثال: توقعات عرض SmackDown أو أخبار موسم الرياض..."
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[var(--app-accent-border)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-500 mb-1">
+                    عدد الأخبار
+                  </label>
+                  <select
+                    value={aiCount}
+                    onChange={(e) => setAiCount(Number(e.target.value))}
+                    className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-900 dark:text-zinc-100"
+                  >
+                    <option value={1}>خبر واحد</option>
+                    <option value={2}>خبرين</option>
+                    <option value={3}>3 أخبار</option>
+                    <option value={4}>4 أخبار</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-500 mb-1">
+                    نشر في
+                  </label>
+                  <select
+                    value={aiTargetCommunityId}
+                    onChange={(e) => setAiTargetCommunityId(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-900 dark:text-zinc-100"
+                  >
+                    <option value="">الصفحة الرئيسية العامة</option>
+                    {communities.map((c) => (
+                      <option key={c.communityId} value={c.communityId}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {aiError && (
+              <p className="text-xs text-red-500 font-medium break-words" role="alert">
+                {aiError}
+              </p>
+            )}
+            {aiStatus && (
+              <p className="text-xs text-emerald-500 font-semibold break-words">
+                {aiStatus}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(false)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                إغلاق
+              </button>
+              <button
+                type="submit"
+                disabled={aiBusy}
+                className="inline-flex items-center gap-1.5 px-5 py-2 app-btn-shape border border-[var(--app-accent-border)] bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] disabled:opacity-50 text-[var(--app-accent-on)] text-xs font-bold cursor-pointer"
+              >
+                {aiBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                <span>{aiBusy ? 'جاري التوليد والنشر...' : 'توليد ونشر الأخبار'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Sign In / Register Modal (Email & Password + Google) */}
       {authModalOpen && (

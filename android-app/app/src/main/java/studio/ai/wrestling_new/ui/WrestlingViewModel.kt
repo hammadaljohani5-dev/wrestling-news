@@ -62,6 +62,9 @@ import studio.ai.wrestling_new.data.RestAuthSession
 import studio.ai.wrestling_new.data.UserInteractions
 import studio.ai.wrestling_new.data.WrestlingRepository
 import studio.ai.wrestling_new.data.parseVideoLink
+import studio.ai.wrestling_new.ui.theme.AppFontStyle
+import studio.ai.wrestling_new.ui.theme.AppShapeStyle
+import studio.ai.wrestling_new.ui.theme.BottomNavStyle
 import studio.ai.wrestling_new.ui.theme.DEFAULT_ACCENT_COLOR_ARGB
 import java.net.UnknownHostException
 import java.security.MessageDigest
@@ -70,7 +73,13 @@ import kotlin.math.max
 data class WrestlingUiState(
     val isDarkTheme: Boolean = true,
     val accentColorArgb: Long = DEFAULT_ACCENT_COLOR_ARGB,
+    val appFontStyle: AppFontStyle = AppFontStyle.DEFAULT,
+    val appShapeStyle: AppShapeStyle = AppShapeStyle.ROUNDED,
+    val bottomNavStyle: BottomNavStyle = BottomNavStyle.GLASS,
+    val showBottomBookmarks: Boolean = false,
     val showColorPickerDialog: Boolean = false,
+    val showAiNewsroomDialog: Boolean = false,
+    val generatingAiNews: Boolean = false,
     val authLoading: Boolean = false,
     val showAuthDialog: Boolean = false,
     val currentProfile: PublicProfile? = null,
@@ -79,6 +88,8 @@ data class WrestlingUiState(
     val isAdmin: Boolean = false,
     val posts: List<Post> = emptyList(),
     val postsLoading: Boolean = true,
+    val communityPrivatePosts: List<Post> = emptyList(),
+    val communityPostsLoading: Boolean = false,
     val profiles: List<PublicProfile> = emptyList(),
     val communities: List<Community> = emptyList(),
     val communitiesLoading: Boolean = true,
@@ -97,8 +108,11 @@ data class WrestlingUiState(
     val composeCommunityId: String = "",
     val uploadingMedia: Boolean = false,
     val uploadingAvatar: Boolean = false,
+    val uploadingCommunityImage: Boolean = false,
     val publishingPost: Boolean = false,
     val creatingCommunity: Boolean = false,
+    val updatingCommunity: Boolean = false,
+    val updatingCommunityAccess: Boolean = false,
     val seedingStarter: Boolean = false,
     val seedingCommunities: Boolean = false,
     val boostingFollowers: Boolean = false,
@@ -120,6 +134,10 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         WrestlingUiState(
             isDarkTheme = prefs.getBoolean("dark_theme", true),
             accentColorArgb = prefs.getLong("accent_color_argb", DEFAULT_ACCENT_COLOR_ARGB),
+            appFontStyle = AppFontStyle.fromWire(prefs.getString("app_font_style", "default").orEmpty()),
+            appShapeStyle = AppShapeStyle.fromWire(prefs.getString("app_shape_style", "rounded").orEmpty()),
+            bottomNavStyle = BottomNavStyle.fromWire(prefs.getString("bottom_nav_style", "glass").orEmpty()),
+            showBottomBookmarks = prefs.getBoolean("show_bottom_bookmarks", false),
             appSha1 = readAppFingerprint(application, "SHA-1"),
             appSha256 = readAppFingerprint(application, "SHA-256")
         )
@@ -296,8 +314,14 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshCommunities() {
+        val state = _uiState.value
         viewModelScope.launch {
-            runCatching { repository.fetchCommunities() }
+            runCatching {
+                repository.fetchCommunities(
+                    isAdmin = state.isAdmin,
+                    currentUid = state.currentProfile?.uid
+                )
+            }
                 .onSuccess { list ->
                     _uiState.update { it.copy(communities = list, communitiesLoading = false) }
                 }
@@ -329,6 +353,95 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     fun setAccentColor(argb: Long) {
         prefs.edit().putLong("accent_color_argb", argb).apply()
         _uiState.update { it.copy(accentColorArgb = argb, showColorPickerDialog = false) }
+    }
+
+    fun applyAppearance(
+        argb: Long,
+        fontStyle: AppFontStyle,
+        shapeStyle: AppShapeStyle,
+        bottomNavStyle: BottomNavStyle,
+        showBottomBookmarks: Boolean
+    ) {
+        prefs.edit()
+            .putLong("accent_color_argb", argb)
+            .putString("app_font_style", fontStyle.wireValue)
+            .putString("app_shape_style", shapeStyle.wireValue)
+            .putString("bottom_nav_style", bottomNavStyle.wireValue)
+            .putBoolean("show_bottom_bookmarks", showBottomBookmarks)
+            .apply()
+        _uiState.update {
+            it.copy(
+                accentColorArgb = argb,
+                appFontStyle = fontStyle,
+                appShapeStyle = shapeStyle,
+                bottomNavStyle = bottomNavStyle,
+                showBottomBookmarks = showBottomBookmarks,
+                showColorPickerDialog = false
+            )
+        }
+    }
+
+    fun resetAppearance() {
+        applyAppearance(
+            argb = DEFAULT_ACCENT_COLOR_ARGB,
+            fontStyle = AppFontStyle.DEFAULT,
+            shapeStyle = AppShapeStyle.ROUNDED,
+            bottomNavStyle = BottomNavStyle.GLASS,
+            showBottomBookmarks = false
+        )
+    }
+
+    fun openAiNewsroom() {
+        if (!_uiState.value.isAdmin) return
+        _uiState.update { it.copy(showAiNewsroomDialog = true) }
+    }
+
+    fun closeAiNewsroom() {
+        _uiState.update { it.copy(showAiNewsroomDialog = false) }
+    }
+
+    fun generateAndPublishAiNews(
+        reporterId: String,
+        topic: String,
+        count: Int,
+        communityId: String
+    ) {
+        if (!_uiState.value.isAdmin) {
+            _uiState.update { it.copy(bannerMessage = "هذه الميزة مخصصة للمشرف فقط.") }
+            return
+        }
+        val targetCommunity = communityId.trim().takeIf { it.isNotEmpty() }?.let { id ->
+            _uiState.value.communities.firstOrNull { it.communityId == id }
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(generatingAiNews = true, bannerMessage = null) }
+            runCatching {
+                repository.generateAndPublishAiNews(
+                    reporterId = reporterId,
+                    topic = topic,
+                    count = count,
+                    community = targetCommunity
+                )
+            }.onSuccess { publishedCount ->
+                _uiState.update {
+                    it.copy(
+                        generatingAiNews = false,
+                        showAiNewsroomDialog = false,
+                        bannerMessage = "تم نشر $publishedCount منشورات من حسابات الذكاء الاصطناعي بنجاح!"
+                    )
+                }
+                refreshProfiles()
+                refreshCommunities()
+                targetCommunity?.communityId?.let { loadCommunityPosts(it) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        generatingAiNews = false,
+                        bannerMessage = err.message ?: "تعذر توليد ونشر أخبار الذكاء الاصطناعي."
+                    )
+                }
+            }
+        }
     }
 
     fun clearBanner() {
@@ -404,12 +517,41 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openCommunity(communityId: String) {
         _uiState.update {
-            it.copy(navTab = NavTab.COMMUNITIES, activeCommunityId = communityId)
+            it.copy(
+                navTab = NavTab.COMMUNITIES,
+                activeCommunityId = communityId,
+                communityPrivatePosts = emptyList()
+            )
         }
+        loadCommunityPosts(communityId)
     }
 
     fun closeCommunity() {
-        _uiState.update { it.copy(activeCommunityId = null) }
+        _uiState.update { it.copy(activeCommunityId = null, communityPrivatePosts = emptyList()) }
+    }
+
+    private fun loadCommunityPosts(communityId: String) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(communityPostsLoading = true) }
+            runCatching {
+                repository.fetchCommunityPosts(
+                    communityId = communityId,
+                    isAdmin = state.isAdmin,
+                    currentUid = state.currentProfile?.uid
+                )
+            }.onSuccess { list ->
+                _uiState.update {
+                    if (it.activeCommunityId == communityId) {
+                        it.copy(communityPrivatePosts = list, communityPostsLoading = false)
+                    } else {
+                        it.copy(communityPostsLoading = false)
+                    }
+                }
+            }.onFailure {
+                _uiState.update { it.copy(communityPostsLoading = false) }
+            }
+        }
     }
 
     fun openCompose(clipMode: Boolean, communityId: String = "") {
@@ -1057,7 +1199,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 isEmailVerified = false,
                 isAdmin = false,
                 interactions = UserInteractions(),
-                pendingVerificationEmail = null
+                pendingVerificationEmail = null,
+                activeCommunityId = null,
+                communityPrivatePosts = emptyList()
             )
             if (base.navTab == NavTab.BOOKMARKS ||
                 (base.navTab == NavTab.PROFILE && base.viewedProfileId == it.currentProfile?.uid)
@@ -1067,6 +1211,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                 base
             }
         }
+        refreshCommunities()
     }
 
     fun toggleLike(post: Post) {
@@ -1082,6 +1227,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             state.copy(
                 interactions = prev.copy(likedIds = nextLiked),
                 posts = state.posts.map { p ->
+                    if (p.postId == post.postId) p.copy(likesCount = max(0L, p.likesCount + delta)) else p
+                },
+                communityPrivatePosts = state.communityPrivatePosts.map { p ->
                     if (p.postId == post.postId) p.copy(likesCount = max(0L, p.likesCount + delta)) else p
                 }
             )
@@ -1113,6 +1261,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             state.copy(
                 interactions = prev.copy(repostedIds = nextReposted),
                 posts = state.posts.map { p ->
+                    if (p.postId == post.postId) p.copy(repostsCount = max(0L, p.repostsCount + delta)) else p
+                },
+                communityPrivatePosts = state.communityPrivatePosts.map { p ->
                     if (p.postId == post.postId) p.copy(repostsCount = max(0L, p.repostsCount + delta)) else p
                 }
             )
@@ -1162,6 +1313,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update { state ->
                         state.copy(
                             posts = state.posts.filterNot { it.postId == post.postId },
+                            communityPrivatePosts = state.communityPrivatePosts.filterNot { it.postId == post.postId },
                             communities = if (post.communityId.isNotBlank()) {
                                 state.communities.map { c ->
                                     if (c.communityId == post.communityId) {
@@ -1182,6 +1334,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         if (!_uiState.value.isAdmin) return
         viewModelScope.launch {
             runCatching { repository.togglePinPost(post) }
+                .onSuccess {
+                    _uiState.value.activeCommunityId?.let { loadCommunityPosts(it) }
+                }
                 .onFailure { err ->
                     _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تحديث التثبيت.") }
                 }
@@ -1312,8 +1467,17 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         description: String,
         promotion: String,
         accentColor: String,
+        avatarUrl: String = "",
+        bannerUrl: String = "",
+        fontStyle: String = "default",
+        cardStyle: String = "rounded",
+        visibility: String = "private",
         onCreated: () -> Unit
     ) {
+        if (!_uiState.value.isAdmin) {
+            _uiState.update { it.copy(bannerMessage = "إنشاء المجتمعات مخصص لحساب الإدارة فقط.") }
+            return
+        }
         val profile = _uiState.value.currentProfile ?: run {
             openAuthDialog()
             return
@@ -1321,7 +1485,18 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _uiState.update { it.copy(creatingCommunity = true, bannerMessage = null) }
             runCatching {
-                repository.createCommunity(profile, name, description, promotion, accentColor)
+                repository.createCommunity(
+                    profile = profile,
+                    name = name,
+                    description = description,
+                    promotion = promotion,
+                    accentColor = accentColor,
+                    avatarUrl = avatarUrl,
+                    bannerUrl = bannerUrl,
+                    fontStyle = fontStyle,
+                    cardStyle = cardStyle,
+                    visibility = visibility
+                )
             }.onSuccess { created ->
                 _uiState.update { state ->
                     state.copy(
@@ -1331,6 +1506,7 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                             joinedCommunityIds = state.interactions.joinedCommunityIds + created.communityId
                         ),
                         activeCommunityId = created.communityId,
+                        communityPrivatePosts = emptyList(),
                         bannerMessage = "تم إنشاء مجتمع «${created.name}» بنجاح!"
                     )
                 }
@@ -1342,6 +1518,109 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                         bannerMessage = err.message ?: "تعذر إنشاء المجتمع."
                     )
                 }
+            }
+        }
+    }
+
+    fun updateCommunity(
+        communityId: String,
+        name: String,
+        description: String,
+        promotion: String,
+        accentColor: String,
+        avatarUrl: String,
+        bannerUrl: String,
+        fontStyle: String,
+        cardStyle: String,
+        visibility: String,
+        onUpdated: () -> Unit
+    ) {
+        if (!_uiState.value.isAdmin) {
+            _uiState.update { it.copy(bannerMessage = "تعديل المجتمعات مخصص لحساب الإدارة فقط.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(updatingCommunity = true, bannerMessage = null) }
+            runCatching {
+                repository.updateCommunity(
+                    communityId = communityId,
+                    name = name,
+                    description = description,
+                    promotion = promotion,
+                    accentColor = accentColor,
+                    avatarUrl = avatarUrl,
+                    bannerUrl = bannerUrl,
+                    fontStyle = fontStyle,
+                    cardStyle = cardStyle,
+                    visibility = visibility
+                )
+            }.onSuccess { updated ->
+                _uiState.update { state ->
+                    state.copy(
+                        updatingCommunity = false,
+                        communities = state.communities.map {
+                            if (it.communityId == updated.communityId) updated else it
+                        },
+                        bannerMessage = "تم حفظ تصميم وإعدادات المجتمع بنجاح!"
+                    )
+                }
+                onUpdated()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updatingCommunity = false,
+                        bannerMessage = err.message ?: "تعذر حفظ تعديلات المجتمع."
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateCommunityAccess(
+        communityId: String,
+        allowedUserIds: List<String>,
+        onUpdated: () -> Unit
+    ) {
+        if (!_uiState.value.isAdmin) {
+            _uiState.update { it.copy(bannerMessage = "تعديل صلاحيات الوصول مخصص لحساب الإدارة فقط.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(updatingCommunityAccess = true, bannerMessage = null) }
+            runCatching {
+                repository.updateCommunityAccess(communityId, allowedUserIds)
+            }.onSuccess { updated ->
+                _uiState.update { state ->
+                    state.copy(
+                        updatingCommunityAccess = false,
+                        communities = state.communities.map {
+                            if (it.communityId == updated.communityId) updated else it
+                        },
+                        bannerMessage = "تم تحديث قائمة المصرح لهم بدخول المجتمع (${updated.allowedUserIds.size})."
+                    )
+                }
+                onUpdated()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updatingCommunityAccess = false,
+                        bannerMessage = err.message ?: "تعذر تحديث صلاحيات المجتمع."
+                    )
+                }
+            }
+        }
+    }
+
+    fun uploadCommunityImage(context: Context, uri: Uri, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(uploadingCommunityImage = true, bannerMessage = null) }
+            try {
+                val dataUri = repository.uploadCommunityImage(context, uri)
+                onResult(dataUri)
+            } catch (err: Exception) {
+                _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تجهيز صورة المجتمع.") }
+            } finally {
+                _uiState.update { it.copy(uploadingCommunityImage = false) }
             }
         }
     }
@@ -1387,6 +1666,10 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun seedStarterCommunities() {
+        if (!_uiState.value.isAdmin) {
+            _uiState.update { it.copy(bannerMessage = "إضافة المجتمعات مخصصة للمشرف فقط.") }
+            return
+        }
         val profile = _uiState.value.currentProfile ?: run {
             openAuthDialog()
             return
@@ -1533,11 +1816,12 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         val cleanCommId = communityId.trim()
-        val commName = if (cleanCommId.isNotEmpty()) {
-            _uiState.value.communities.firstOrNull { it.communityId == cleanCommId }?.name.orEmpty()
+        val targetCommunity = if (cleanCommId.isNotEmpty()) {
+            _uiState.value.communities.firstOrNull { it.communityId == cleanCommId }
         } else {
-            ""
+            null
         }
+        val commName = targetCommunity?.name.orEmpty()
 
         viewModelScope.launch {
             _uiState.update { it.copy(publishingPost = true, bannerMessage = null) }
@@ -1550,7 +1834,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                     clipUrl = finalUrl,
                     clipType = finalType,
                     communityId = cleanCommId,
-                    communityName = commName
+                    communityName = commName,
+                    communityVisibility = targetCommunity?.visibility ?: "public",
+                    communityAllowedUserIds = targetCommunity?.allowedUserIds.orEmpty()
                 )
                 _uiState.update { state ->
                     state.copy(
@@ -1561,6 +1847,9 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
                             }
                         } else state.communities
                     )
+                }
+                if (cleanCommId.isNotEmpty()) {
+                    loadCommunityPosts(cleanCommId)
                 }
             } catch (err: Exception) {
                 _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر نشر المشاركة.") }

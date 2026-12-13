@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
@@ -98,6 +99,7 @@ import studio.ai.wrestling_new.data.PromotionFilter
 import studio.ai.wrestling_new.data.PublicProfile
 import studio.ai.wrestling_new.ui.WrestlingUiState
 import studio.ai.wrestling_new.ui.WrestlingViewModel
+import studio.ai.wrestling_new.ui.components.AiNewsroomDialog
 import studio.ai.wrestling_new.ui.components.AppColorPickerDialog
 import studio.ai.wrestling_new.ui.components.AuthPromptDialog
 import studio.ai.wrestling_new.ui.components.CommentsBottomSheet
@@ -108,9 +110,13 @@ import studio.ai.wrestling_new.ui.components.PostCard
 import studio.ai.wrestling_new.ui.components.ProfileScreen
 import studio.ai.wrestling_new.ui.components.UserAvatar
 import studio.ai.wrestling_new.ui.components.WrestlingBrandMark
+import studio.ai.wrestling_new.ui.theme.AppAppearanceConfig
+import studio.ai.wrestling_new.ui.theme.BottomNavStyle
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
+import studio.ai.wrestling_new.ui.theme.SkyReply
 import studio.ai.wrestling_new.ui.theme.WrestlingNewsTheme
 import studio.ai.wrestling_new.ui.theme.appAccent
+import studio.ai.wrestling_new.ui.theme.appAppearance
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -123,7 +129,13 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 WrestlingNewsTheme(
                     darkTheme = state.isDarkTheme,
-                    accentColorArgb = state.accentColorArgb
+                    accentColorArgb = state.accentColorArgb,
+                    appearance = AppAppearanceConfig(
+                        fontStyle = state.appFontStyle,
+                        shapeStyle = state.appShapeStyle,
+                        bottomNavStyle = state.bottomNavStyle,
+                        showBottomBookmarks = state.showBottomBookmarks
+                    )
                 ) {
                     WrestlingNewsNativeApp(
                         state = state,
@@ -142,6 +154,7 @@ private fun WrestlingNewsNativeApp(
 ) {
     val activityContext = LocalContext.current
     val accent = MaterialTheme.appAccent
+    val appearance = MaterialTheme.appAppearance
 
     val filteredPosts = remember(
         state.posts,
@@ -267,17 +280,35 @@ private fun WrestlingNewsNativeApp(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            if (state.isAdmin) {
+                                Surface(
+                                    onClick = viewModel::openAiNewsroom,
+                                    shape = CircleShape,
+                                    color = SkyReply.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, SkyReply.copy(alpha = 0.45f)),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AutoAwesome,
+                                            contentDescription = "نشر أخبار الذكاء الاصطناعي",
+                                            tint = SkyReply,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Surface(
                                 onClick = viewModel::openColorPicker,
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, accent.border),
                                 modifier = Modifier.size(34.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                     Icon(
                                         imageVector = Icons.Filled.Palette,
-                                        contentDescription = "لون التطبيق",
+                                        contentDescription = "لون ومظهر التطبيق",
                                         tint = accent.bright,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -286,7 +317,9 @@ private fun WrestlingNewsNativeApp(
                             Surface(
                                 onClick = { viewModel.setNavTab(NavTab.BOOKMARKS) },
                                 shape = CircleShape,
-                                color = if (state.navTab == NavTab.BOOKMARKS) accent.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                                color = if (state.navTab == NavTab.BOOKMARKS) {
+                                    if (accent.isUltraDark) accent.border.copy(alpha = 0.45f) else accent.primary.copy(alpha = 0.14f)
+                                } else MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
                                 modifier = Modifier.size(34.dp)
                             ) {
@@ -319,7 +352,7 @@ private fun WrestlingNewsNativeApp(
                                 Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .border(1.5.dp, accent.primary.copy(alpha = 0.65f), CircleShape)
+                                        .border(1.5.dp, accent.border, CircleShape)
                                         .padding(2.dp)
                                         .clickable {
                                             viewModel.openAuthorProfile(state.currentProfile.uid)
@@ -338,7 +371,8 @@ private fun WrestlingNewsNativeApp(
                                         containerColor = accent.primary,
                                         contentColor = accent.onPrimary
                                     ),
-                                    shape = RoundedCornerShape(18.dp),
+                                    border = if (accent.isUltraDark) BorderStroke(1.dp, accent.border) else null,
+                                    shape = RoundedCornerShape(appearance.buttonRadiusDp.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                     modifier = Modifier.height(34.dp)
                                 ) {
@@ -357,6 +391,7 @@ private fun WrestlingNewsNativeApp(
         },
         floatingActionButton = {
             if (state.navTab != NavTab.PROFILE && !(state.navTab == NavTab.COMMUNITIES && activeCommunity == null)) {
+                val fabShape = RoundedCornerShape(appearance.cardRadiusDp.dp)
                 FloatingActionButton(
                     onClick = {
                         viewModel.openCompose(
@@ -366,8 +401,13 @@ private fun WrestlingNewsNativeApp(
                     },
                     containerColor = accent.primary,
                     contentColor = accent.onPrimary,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.size(52.dp)
+                    shape = fabShape,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .then(
+                            if (accent.isUltraDark) Modifier.border(1.dp, accent.border, fabShape)
+                            else Modifier
+                        )
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Edit,
@@ -378,6 +418,15 @@ private fun WrestlingNewsNativeApp(
             }
         },
         bottomBar = {
+            val navContainerColor = when (state.bottomNavStyle) {
+                BottomNavStyle.GLASS -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                BottomNavStyle.SOLID -> MaterialTheme.colorScheme.surface
+                BottomNavStyle.ACCENT -> accent.primary.copy(alpha = 0.96f)
+            }
+            val navContainerBorder = when (state.bottomNavStyle) {
+                BottomNavStyle.ACCENT -> accent.border
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -394,9 +443,9 @@ private fun WrestlingNewsNativeApp(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
+                    shape = RoundedCornerShape(appearance.cardRadiusDp.dp),
+                    color = navContainerColor,
+                    border = BorderStroke(1.dp, navContainerBorder),
                     shadowElevation = 12.dp,
                     tonalElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth()
@@ -409,23 +458,37 @@ private fun WrestlingNewsNativeApp(
                             .height(62.dp)
                             .padding(horizontal = 6.dp)
                     ) {
-                        val items = listOf(
-                            Triple(NavTab.HOME, Icons.Filled.Home, Icons.Outlined.Home),
-                            Triple(NavTab.EXPLORE, Icons.Filled.Explore, Icons.Outlined.Explore),
-                            Triple(NavTab.COMMUNITIES, Icons.Filled.Groups, Icons.Outlined.Groups),
-                            Triple(NavTab.CLIPS, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
-                            Triple(NavTab.PROFILE, Icons.Filled.Person, Icons.Outlined.PersonOutline)
-                        )
+                        val items = buildList {
+                            add(Triple(NavTab.HOME, Icons.Filled.Home, Icons.Outlined.Home))
+                            add(Triple(NavTab.EXPLORE, Icons.Filled.Explore, Icons.Outlined.Explore))
+                            add(Triple(NavTab.COMMUNITIES, Icons.Filled.Groups, Icons.Outlined.Groups))
+                            add(Triple(NavTab.CLIPS, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary))
+                            if (state.showBottomBookmarks) {
+                                add(Triple(NavTab.BOOKMARKS, Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder))
+                            }
+                            add(Triple(NavTab.PROFILE, Icons.Filled.Person, Icons.Outlined.PersonOutline))
+                        }
                         items.forEach { (tab, filledIcon, outlinedIcon) ->
                             val selected = state.navTab == tab
-                            val tint = if (selected) accent.bright else MaterialTheme.colorScheme.onSurfaceVariant
+                            val tint = when {
+                                state.bottomNavStyle == BottomNavStyle.ACCENT ->
+                                    if (selected) accent.onPrimary else accent.onPrimary.copy(alpha = 0.72f)
+                                selected -> accent.bright
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            val activeItemBg = when {
+                                !selected -> Color.Transparent
+                                state.bottomNavStyle == BottomNavStyle.ACCENT -> accent.onPrimary.copy(alpha = 0.16f)
+                                accent.isUltraDark -> accent.border.copy(alpha = 0.45f)
+                                else -> accent.primary.copy(alpha = 0.14f)
+                            }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (selected) accent.primary.copy(alpha = 0.14f) else Color.Transparent)
+                                    .clip(RoundedCornerShape(appearance.buttonRadiusDp.dp))
+                                    .background(activeItemBg)
                                     .clickable { viewModel.setNavTab(tab) }
                             ) {
                                 Column(
@@ -436,12 +499,12 @@ private fun WrestlingNewsNativeApp(
                                         imageVector = if (selected) filledIcon else outlinedIcon,
                                         contentDescription = tab.label,
                                         tint = tint,
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(Modifier.height(3.dp))
                                     Text(
                                         text = tab.label,
-                                        fontSize = 10.sp,
+                                        fontSize = if (items.size >= 6) 9.sp else 10.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         color = tint,
                                         maxLines = 1
@@ -525,15 +588,24 @@ private fun WrestlingNewsNativeApp(
                     CommunityDetailScreen(
                         community = activeCommunity,
                         posts = state.posts,
+                        communityPrivatePosts = state.communityPrivatePosts,
+                        communityPostsLoading = state.communityPostsLoading,
                         joined = state.interactions.joinedCommunityIds.contains(activeCommunity.communityId),
                         currentProfile = state.currentProfile,
                         isAdmin = state.isAdmin,
+                        profiles = state.profiles,
+                        updatingCommunity = state.updatingCommunity,
+                        updatingAccess = state.updatingCommunityAccess,
+                        uploadingCommunityImage = state.uploadingCommunityImage,
                         interactions = state.interactions,
                         onBack = viewModel::closeCommunity,
                         onToggleJoin = viewModel::toggleJoinCommunity,
                         onComposeInCommunity = { commId ->
                             viewModel.openCompose(clipMode = false, communityId = commId)
                         },
+                        onUpdateCommunity = viewModel::updateCommunity,
+                        onUpdateCommunityAccess = viewModel::updateCommunityAccess,
+                        onUploadCommunityImage = viewModel::uploadCommunityImage,
                         onLike = viewModel::toggleLike,
                         onRepost = viewModel::toggleRepost,
                         onBookmark = viewModel::toggleBookmark,
@@ -549,11 +621,19 @@ private fun WrestlingNewsNativeApp(
                         loading = state.communitiesLoading,
                         seeding = state.seedingCommunities,
                         creating = state.creatingCommunity,
+                        updatingCommunity = state.updatingCommunity,
+                        updatingAccess = state.updatingCommunityAccess,
+                        uploadingCommunityImage = state.uploadingCommunityImage,
                         joinedCommunityIds = state.interactions.joinedCommunityIds,
                         currentProfile = state.currentProfile,
+                        isAdmin = state.isAdmin,
+                        profiles = state.profiles,
                         onOpenCommunity = viewModel::openCommunity,
                         onToggleJoin = viewModel::toggleJoinCommunity,
                         onCreateCommunity = viewModel::createCommunity,
+                        onUpdateCommunity = viewModel::updateCommunity,
+                        onUpdateCommunityAccess = viewModel::updateCommunityAccess,
+                        onUploadCommunityImage = viewModel::uploadCommunityImage,
                         onSeedStarters = viewModel::seedStarterCommunities,
                         onRequireAuth = viewModel::openAuthDialog
                     )
@@ -890,8 +970,22 @@ private fun WrestlingNewsNativeApp(
     if (state.showColorPickerDialog) {
         AppColorPickerDialog(
             currentColorArgb = state.accentColorArgb,
+            currentFontStyle = state.appFontStyle,
+            currentShapeStyle = state.appShapeStyle,
+            currentBottomNavStyle = state.bottomNavStyle,
+            currentShowBottomBookmarks = state.showBottomBookmarks,
             onDismiss = viewModel::closeColorPicker,
-            onSelectColor = viewModel::setAccentColor
+            onApplyAppearance = viewModel::applyAppearance,
+            onResetAppearance = viewModel::resetAppearance
+        )
+    }
+
+    if (state.showAiNewsroomDialog && state.isAdmin) {
+        AiNewsroomDialog(
+            communities = state.communities,
+            generating = state.generatingAiNews,
+            onDismiss = viewModel::closeAiNewsroom,
+            onGenerateAndPublish = viewModel::generateAndPublishAiNews
         )
     }
 }
@@ -902,6 +996,7 @@ private fun FeedUnderlineTabs(
     onSelect: (FeedFilterTab) -> Unit
 ) {
     val accent = MaterialTheme.appAccent
+    val appearance = MaterialTheme.appAppearance
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -909,7 +1004,7 @@ private fun FeedUnderlineTabs(
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(appearance.cardRadiusDp.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
             tonalElevation = 0.dp,
@@ -927,8 +1022,9 @@ private fun FeedUnderlineTabs(
                     val active = selected == tab
                     Surface(
                         onClick = { onSelect(tab) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(appearance.buttonRadiusDp.dp),
                         color = if (active) accent.primary else Color.Transparent,
+                        border = if (active && accent.isUltraDark) BorderStroke(1.dp, accent.border) else null,
                         tonalElevation = 0.dp
                     ) {
                         Text(
@@ -984,7 +1080,7 @@ private fun PromotionFilterBar(
                         .width(18.dp)
                         .height(2.5.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(if (active) accent.primary else Color.Transparent)
+                        .background(if (active) accent.bright else Color.Transparent)
                 )
             }
         }
@@ -997,8 +1093,9 @@ private fun ArenaHeroSpotlightCard(
     onCompose: () -> Unit
 ) {
     val accent = MaterialTheme.appAccent
+    val appearance = MaterialTheme.appAppearance
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(appearance.cardRadiusDp.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -1053,8 +1150,9 @@ private fun ArenaHeroSpotlightCard(
                 Spacer(Modifier.width(10.dp))
                 Surface(
                     onClick = onCompose,
-                    shape = RoundedCornerShape(10.dp),
-                    color = accent.primary
+                    shape = RoundedCornerShape(appearance.buttonRadiusDp.dp),
+                    color = accent.primary,
+                    border = if (accent.isUltraDark) BorderStroke(1.dp, accent.border) else null
                 ) {
                     Text(
                         text = "نشر خبر",
@@ -1127,8 +1225,9 @@ private fun InlineQuickComposerCard(
     onOpenCompose: (clipMode: Boolean) -> Unit
 ) {
     val accent = MaterialTheme.appAccent
+    val appearance = MaterialTheme.appAppearance
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(appearance.cardRadiusDp.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
         modifier = Modifier
@@ -1215,8 +1314,9 @@ private fun InlineQuickComposerCard(
 
                     Surface(
                         onClick = { onOpenCompose(false) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = accent.primary
+                        shape = RoundedCornerShape(appearance.buttonRadiusDp.dp),
+                        color = accent.primary,
+                        border = if (accent.isUltraDark) BorderStroke(1.dp, accent.border) else null
                     ) {
                         Text(
                             text = "نشر",

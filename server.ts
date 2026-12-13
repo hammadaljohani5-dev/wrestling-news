@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
+import { GoogleGenAI, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -315,6 +316,161 @@ async function startServer() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
+  });
+
+  const AI_REPORTERS = [
+    {
+      botId: 'ai_ring_insider',
+      name: 'مراسل الحلبة AI',
+      handle: 'ai_ring_insider',
+      promotionFocus: 'WWE',
+      specialty: 'الأخبار العاجلة والكواليس في عروض Raw و SmackDown والمهرجانات الكبرى',
+    },
+    {
+      botId: 'ai_elite_pulse',
+      name: 'نبض النخبة AI',
+      handle: 'ai_elite_pulse',
+      promotionFocus: 'AEW',
+      specialty: 'تغطية AEW و NJPW والتعاقدات الجديدة ونزالات النخبة',
+    },
+    {
+      botId: 'ai_saudi_arena',
+      name: 'ملعب السعودية AI',
+      handle: 'ai_saudi_arena',
+      promotionFocus: 'WWE',
+      specialty: 'تغطية عروض المصارعة في المملكة العربية السعودية ومواسم الرياض وجدة',
+    },
+    {
+      botId: 'ai_tactics_lab',
+      name: 'محلل النزالات AI',
+      handle: 'ai_tactics_lab',
+      promotionFocus: 'NXT',
+      specialty: 'التحليل الفني للنزالات والسيناريوهات وصعود نجوم NXT و TNA',
+    },
+  ];
+
+  app.post('/api/ai/generate-news', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'خدمة الذكاء الاصطناعي غير مفعلة على الخادم حالياً (مفتاح GEMINI_API_KEY غير مضبوط).',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      reporterId?: string;
+      topic?: string;
+      count?: number;
+    };
+    const requestedCount = Math.min(4, Math.max(1, Number(body.count) || 3));
+    const requestedReporter = (body.reporterId || '').trim();
+    const customTopic = (body.topic || '').trim().slice(0, 180);
+
+    const activeReporters = requestedReporter && requestedReporter !== 'all'
+      ? AI_REPORTERS.filter((r) => r.botId === requestedReporter)
+      : AI_REPORTERS;
+
+    if (activeReporters.length === 0) {
+      res.status(400).json({ error: 'حساب المراسل الآلي المحدد غير موجود.' });
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const reporterListText = activeReporters
+        .map((r) => `- botId: "${r.botId}" | الاسم: ${r.name} | التخصص: ${r.specialty} | الاتحاد المفضل: ${r.promotionFocus}`)
+        .join('\n');
+
+      const promptText = `أنت مدير غرفة أخبار مصارعة عربية احترافية لمنصة Saudi Wrestling News.
+المطلوب: أنشئ ${requestedCount} منشورات إخبارية/تحليلية قصيرة ومشوّقة باللغة العربية لكي تنشرها حسابات الذكاء الاصطناعي التالية:
+${reporterListText}
+
+${customTopic ? `الموضوع المطلوب التركيز عليه: ${customTopic}` : 'اختر مواضيع متنوعة وحديثة عن أخبار المصارعة العالمية، عروض WWE/AEW/NXT، استضافات المملكة للمهرجانات، وتحليلات النزالات والألقاب.'}
+
+شروط كل منشور:
+1. botId يجب أن يطابق تماماً أحد معرفات المراسلين أعلاه.
+2. promotion يجب أن يكون واحداً من: WWE, AEW, NXT, NJPW, TNA, عام.
+3. category يجب أن يكون واحداً من: breaking, analysis, rumor.
+4. content يجب أن يكون باللغة العربية، أسلوب صحفي جذاب ومختصر مناسب لمنصة أخبار سريعة (بين 90 و 340 حرفاً، وبحد أقصى 550 حرفاً) مع وسوم (#) مناسبة دون مبالغة.
+5. لا تخترع نتائج مباريات تاريخية زائفة؛ ركز على التحليل والتوقعات والأجواء العامة والتغطية التحريرية.`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: promptText,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                botId: { type: Type.STRING },
+                promotion: { type: Type.STRING },
+                category: { type: Type.STRING },
+                content: { type: Type.STRING },
+              },
+              required: ['botId', 'promotion', 'category', 'content'],
+            },
+          },
+        },
+      });
+
+      const rawText = response.text?.trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'لم يُرجع نموذج الذكاء الاصطناعي محتوى نصياً.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as Array<{
+        botId?: string;
+        promotion?: string;
+        category?: string;
+        content?: string;
+      }>;
+
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        res.status(502).json({ error: 'تعذر تحليل استجابة الذكاء الاصطناعي.' });
+        return;
+      }
+
+      const validPromotions = new Set(['WWE', 'AEW', 'NXT', 'NJPW', 'TNA', 'عام']);
+      const validCategories = new Set(['breaking', 'analysis', 'rumor']);
+
+      const normalized = parsed
+        .map((item, idx) => {
+          const fallbackBot = activeReporters[idx % activeReporters.length];
+          const bot = activeReporters.find((r) => r.botId === item.botId) || fallbackBot;
+          const promotion = validPromotions.has(item.promotion || '') ? item.promotion! : bot.promotionFocus;
+          const category = validCategories.has(item.category || '') ? item.category! : 'analysis';
+          const content = (item.content || '').trim().slice(0, 580);
+          return {
+            botId: bot.botId,
+            promotion,
+            category,
+            content,
+          };
+        })
+        .filter((item) => item.content.length >= 10);
+
+      if (normalized.length === 0) {
+        res.status(502).json({ error: 'جاءت المنشورات المولدة فارغة. يرجى المحاولة مرة أخرى.' });
+        return;
+      }
+
+      res.json({ posts: normalized });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'فشل الاتصال بخدمة الذكاء الاصطناعي.';
+      res.status(500).json({ error: message });
+    }
   });
 
   app.get('/store-kit', (_req: Request, res: Response) => {

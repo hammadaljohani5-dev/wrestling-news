@@ -17,20 +17,26 @@ import {
 } from 'firebase/firestore';
 import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from './firebase';
 import {
+  AI_REPORTER_PERSONAS,
   HANDLE_REGEX,
   MAX_AVATAR_URL,
   MAX_BIO,
   MAX_CLIP_URL,
   MAX_COMMENT_CONTENT,
+  MAX_COMMUNITY_ALLOWED_USERS,
   MAX_COMMUNITY_DESC,
   MAX_COMMUNITY_NAME,
   MAX_DISPLAY_NAME,
   MAX_HANDLE,
   MAX_MEDIA_POSTER_URL,
   MAX_POST_CONTENT,
+  type AppFontStyle,
+  type AppShapeStyle,
   type ClipType,
   type Comment,
   type Community,
+  type CommunityCardStyle,
+  type CommunityFontStyle,
   type FavoritePromotion,
   type Post,
   type PostCategory,
@@ -75,28 +81,73 @@ export function sanitizeAvatarUrl(raw?: string | null): string {
   return trimmed;
 }
 
-export function applyAccentTheme(hexColor: string): string {
+export function applyAccentTheme(hexColor: string, isDark = true): string {
   const validHex = sanitizeHexColor(hexColor, '#DC2626');
   const r = parseInt(validHex.slice(1, 3), 16);
   const g = parseInt(validHex.slice(3, 5), 16);
   const b = parseInt(validHex.slice(5, 7), 16);
 
-  const hoverR = Math.max(0, Math.round(r * 0.84));
-  const hoverG = Math.max(0, Math.round(g * 0.84));
-  const hoverB = Math.max(0, Math.round(b * 0.84));
-  const hoverHex = `#${hoverR.toString(16).padStart(2, '0')}${hoverG.toString(16).padStart(2, '0')}${hoverB.toString(16).padStart(2, '0')}`;
-
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const isVeryDark = luminance < 0.14;
+
+  const hoverHex = isVeryDark
+    ? isDark
+      ? '#18181B'
+      : '#27272A'
+    : `#${Math.max(0, Math.round(r * 0.84)).toString(16).padStart(2, '0')}${Math.max(0, Math.round(g * 0.84)).toString(16).padStart(2, '0')}${Math.max(0, Math.round(b * 0.84)).toString(16).padStart(2, '0')}`;
+
   const onAccent = luminance > 0.62 ? '#0A0B0E' : '#FFFFFF';
+  const accentInk = isVeryDark ? (isDark ? '#FAFAFA' : '#09090B') : validHex;
+  const accentSoft = isVeryDark
+    ? isDark
+      ? 'rgba(255, 255, 255, 0.12)'
+      : 'rgba(0, 0, 0, 0.08)'
+    : `rgba(${r}, ${g}, ${b}, 0.14)`;
+  const accentBorder = isVeryDark
+    ? isDark
+      ? 'rgba(255, 255, 255, 0.28)'
+      : 'rgba(0, 0, 0, 0.25)'
+    : validHex;
 
   if (typeof document !== 'undefined') {
     const root = document.documentElement.style;
     root.setProperty('--app-accent', validHex);
     root.setProperty('--app-accent-hover', hoverHex);
-    root.setProperty('--app-accent-soft', `rgba(${r}, ${g}, ${b}, 0.14)`);
+    root.setProperty('--app-accent-soft', accentSoft);
     root.setProperty('--app-accent-on', onAccent);
+    root.setProperty('--app-accent-ink', accentInk);
+    root.setProperty('--app-accent-border', accentBorder);
   }
   return validHex;
+}
+
+export function applyAppAppearance(
+  fontStyle: AppFontStyle,
+  shapeStyle: AppShapeStyle
+): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement.style;
+  const fontMap: Record<AppFontStyle, string> = {
+    default: "'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif",
+    display: "'Cairo', 'Barlow Condensed', 'IBM Plex Sans Arabic', sans-serif",
+    classic: "'Amiri', Georgia, 'IBM Plex Sans Arabic', serif",
+    mono: "'JetBrains Mono', 'IBM Plex Sans Arabic', monospace",
+  };
+  const radiusBtnMap: Record<AppShapeStyle, string> = {
+    rounded: '0.625rem',
+    sharp: '0.25rem',
+    pill: '9999px',
+  };
+  const radiusCardMap: Record<AppShapeStyle, string> = {
+    rounded: '1rem',
+    sharp: '0.25rem',
+    pill: '1.5rem',
+  };
+
+  root.setProperty('--app-font-active', fontMap[fontStyle] || fontMap.default);
+  root.setProperty('--app-radius-btn', radiusBtnMap[shapeStyle] || radiusBtnMap.rounded);
+  root.setProperty('--app-radius-card', radiusCardMap[shapeStyle] || radiusCardMap.rounded);
+  document.documentElement.setAttribute('data-shape', shapeStyle);
 }
 
 export async function compressImageFileToDataUri(
@@ -333,24 +384,132 @@ export function subscribePublicPosts(
 }
 
 export function subscribeCommunities(
+  isAdmin: boolean,
+  currentUid: string | null,
   onData: (communities: Community[]) => void,
   onError?: (err: Error) => void
 ): () => void {
   const path = 'communities';
-  const q = query(
-    collection(db, path),
-    where('visibility', '==', 'public'),
-    limit(40)
+  const sortCommunities = (list: Community[]) =>
+    [...list].sort((a, b) => {
+      if (b.membersCount !== a.membersCount) return b.membersCount - a.membersCount;
+      return a.communityId.localeCompare(b.communityId);
+    });
+
+  if (isAdmin) {
+    const q = query(collection(db, path), limit(50));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        onData(sortCommunities(snapshot.docs.map((d) => d.data() as Community)));
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (err) {
+          if (onError && err instanceof Error) onError(err);
+        }
+      }
+    );
+  }
+
+  let publicList: Community[] = [];
+  let allowedList: Community[] = [];
+
+  const emitMerged = () => {
+    const merged = new Map<string, Community>();
+    for (const c of publicList) merged.set(c.communityId, c);
+    for (const c of allowedList) merged.set(c.communityId, c);
+    onData(sortCommunities(Array.from(merged.values())));
+  };
+
+  const unsubPublic = onSnapshot(
+    query(collection(db, path), where('visibility', '==', 'public'), limit(30)),
+    (snapshot) => {
+      publicList = snapshot.docs.map((d) => d.data() as Community);
+      emitMerged();
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        if (onError && err instanceof Error) onError(err);
+      }
+    }
   );
 
+  let unsubAllowed = () => {};
+  if (currentUid) {
+    unsubAllowed = onSnapshot(
+      query(collection(db, path), where('allowedUserIds', 'array-contains', currentUid), limit(50)),
+      (snapshot) => {
+        allowedList = snapshot.docs.map((d) => d.data() as Community);
+        emitMerged();
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (err) {
+          if (onError && err instanceof Error) onError(err);
+        }
+      }
+    );
+  }
+
+  return () => {
+    unsubPublic();
+    unsubAllowed();
+  };
+}
+
+export function subscribeCommunityPosts(
+  communityId: string | null,
+  isAdmin: boolean,
+  currentUid: string | null,
+  onData: (posts: Post[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (!communityId) {
+    onData([]);
+    return () => {};
+  }
+  const path = 'posts';
+  if (isAdmin) {
+    const q = query(collection(db, path), where('communityId', '==', communityId), limit(60));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => d.data() as Post);
+        list.sort((a, b) => a.postId.localeCompare(b.postId));
+        onData(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (err) {
+          if (onError && err instanceof Error) onError(err);
+        }
+      }
+    );
+  }
+
+  if (!currentUid) {
+    onData([]);
+    return () => {};
+  }
+
+  const q = query(
+    collection(db, path),
+    where('allowedUserIds', 'array-contains', currentUid),
+    limit(80)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
-      const list = snapshot.docs.map((d) => d.data() as Community);
-      list.sort((a, b) => {
-        if (b.membersCount !== a.membersCount) return b.membersCount - a.membersCount;
-        return a.communityId.localeCompare(b.communityId);
-      });
+      const list = snapshot.docs
+        .map((d) => d.data() as Post)
+        .filter((p) => p.communityId === communityId);
+      list.sort((a, b) => a.postId.localeCompare(b.postId));
       onData(list);
     },
     (error) => {
@@ -426,6 +585,9 @@ export async function createWrestlingPost(params: {
   mediaPosterUrl?: string;
   communityId?: string;
   communityName?: string;
+  communityVisibility?: 'private' | 'public';
+  communityAllowedUserIds?: string[];
+  authorIsAi?: boolean;
 }): Promise<string> {
   const {
     profile,
@@ -437,6 +599,9 @@ export async function createWrestlingPost(params: {
     mediaPosterUrl = '',
     communityId = '',
     communityName = '',
+    communityVisibility = 'public',
+    communityAllowedUserIds = [],
+    authorIsAi = false,
   } = params;
   const trimmedContent = content.trim().slice(0, MAX_POST_CONTENT);
   if (!trimmedContent) {
@@ -447,6 +612,7 @@ export async function createWrestlingPost(params: {
   const batch = writeBatch(db);
   const cleanCommunityId = communityId.trim();
   const cleanCommunityName = communityName.trim().slice(0, MAX_COMMUNITY_NAME);
+  const isPrivateCommunityPost = Boolean(cleanCommunityId && communityVisibility === 'private');
 
   const postPayload: Record<string, unknown> = {
     postId,
@@ -455,13 +621,14 @@ export async function createWrestlingPost(params: {
     authorHandle: sanitizeHandle(profile.handle, profile.uid),
     authorAvatar: sanitizeAvatarUrl(profile.avatarUrl),
     authorVerified: Boolean(profile.isVerified),
+    authorIsAi: Boolean(authorIsAi || profile.isAiBot),
     content: trimmedContent,
     promotion,
     category,
     clipUrl: clipUrl.trim().slice(0, MAX_CLIP_URL),
     clipType,
     mediaPosterUrl: mediaPosterUrl.trim().slice(0, MAX_MEDIA_POSTER_URL),
-    visibility: 'public',
+    visibility: isPrivateCommunityPost ? 'community' : 'public',
     likesCount: 0,
     repostsCount: 0,
     commentsCount: 0,
@@ -473,6 +640,11 @@ export async function createWrestlingPost(params: {
   if (cleanCommunityId) {
     postPayload.communityId = cleanCommunityId;
     postPayload.communityName = cleanCommunityName;
+    if (isPrivateCommunityPost) {
+      postPayload.allowedUserIds = Array.from(
+        new Set([profile.uid, ...communityAllowedUserIds].filter(Boolean))
+      ).slice(0, MAX_COMMUNITY_ALLOWED_USERS);
+    }
     batch.update(doc(db, 'communities', cleanCommunityId), {
       postsCount: increment(1),
       updatedAt: serverTimestamp(),
@@ -772,7 +944,11 @@ export async function createCommunity(params: {
   description: string;
   promotion: Promotion;
   accentColor?: string;
+  avatarUrl?: string;
   bannerUrl?: string;
+  fontStyle?: CommunityFontStyle;
+  cardStyle?: CommunityCardStyle;
+  visibility?: 'private' | 'public';
 }): Promise<Community> {
   const name = params.name.trim().slice(0, MAX_COMMUNITY_NAME);
   if (!name) {
@@ -780,9 +956,14 @@ export async function createCommunity(params: {
   }
   const description = params.description.trim().slice(0, MAX_COMMUNITY_DESC);
   const accentColor = sanitizeHexColor(params.accentColor || '#DC2626');
+  const avatarUrl = sanitizeAvatarUrl(params.avatarUrl);
   const bannerUrl = sanitizeAvatarUrl(params.bannerUrl);
+  const fontStyle: CommunityFontStyle = params.fontStyle || 'default';
+  const cardStyle: CommunityCardStyle = params.cardStyle || 'rounded';
+  const visibility: 'private' | 'public' = params.visibility || 'private';
   const communityId = generateReverseId();
   const path = `communities/${communityId}`;
+  const allowedUserIds = [params.profile.uid];
 
   const batch = writeBatch(db);
   const communityPayload = {
@@ -791,10 +972,14 @@ export async function createCommunity(params: {
     description,
     promotion: params.promotion,
     accentColor,
+    avatarUrl,
     bannerUrl,
+    fontStyle,
+    cardStyle,
     creatorId: params.profile.uid,
     creatorName: params.profile.displayName.slice(0, MAX_DISPLAY_NAME) || 'مشجع مصارعة',
-    visibility: 'public' as const,
+    visibility,
+    allowedUserIds,
     membersCount: 1,
     postsCount: 0,
     createdAt: serverTimestamp(),
@@ -818,6 +1003,79 @@ export async function createCommunity(params: {
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCommunity(
+  communityId: string,
+  updates: {
+    name: string;
+    description: string;
+    promotion: Promotion;
+    accentColor: string;
+    avatarUrl: string;
+    bannerUrl: string;
+    fontStyle: CommunityFontStyle;
+    cardStyle: CommunityCardStyle;
+    visibility: 'private' | 'public';
+  }
+): Promise<Community> {
+  const path = `communities/${communityId}`;
+  const payload = {
+    name: updates.name.trim().slice(0, MAX_COMMUNITY_NAME) || 'مجتمع مصارعة',
+    description: updates.description.trim().slice(0, MAX_COMMUNITY_DESC),
+    promotion: updates.promotion,
+    accentColor: sanitizeHexColor(updates.accentColor),
+    avatarUrl: sanitizeAvatarUrl(updates.avatarUrl),
+    bannerUrl: sanitizeAvatarUrl(updates.bannerUrl),
+    fontStyle: updates.fontStyle,
+    cardStyle: updates.cardStyle,
+    visibility: updates.visibility,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await updateDoc(doc(db, 'communities', communityId), payload);
+    const snap = await getDoc(doc(db, 'communities', communityId));
+    return snap.data() as Community;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCommunityAccess(
+  communityId: string,
+  allowedUserIds: string[]
+): Promise<Community> {
+  const path = `communities/${communityId}`;
+  const cleanIds = Array.from(new Set(allowedUserIds.map((u) => u.trim()).filter(Boolean))).slice(
+    0,
+    MAX_COMMUNITY_ALLOWED_USERS
+  );
+  try {
+    await updateDoc(doc(db, 'communities', communityId), {
+      allowedUserIds: cleanIds,
+      updatedAt: serverTimestamp(),
+    });
+
+    const postsSnap = await getDocs(
+      query(collection(db, 'posts'), where('communityId', '==', communityId), limit(100))
+    );
+    if (!postsSnap.empty) {
+      const batch = writeBatch(db);
+      for (const postDoc of postsSnap.docs) {
+        batch.update(postDoc.ref, {
+          allowedUserIds: cleanIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    const updatedSnap = await getDoc(doc(db, 'communities', communityId));
+    return updatedSnap.data() as Community;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -863,30 +1121,40 @@ export async function publishStarterCommunities(profile: PublicProfile): Promise
     description: string;
     promotion: Promotion;
     accentColor: string;
+    fontStyle: CommunityFontStyle;
+    cardStyle: CommunityCardStyle;
   }> = [
     {
       name: 'ملوك الحلبة WWE',
       description: 'نقاشات عروض Raw و SmackDown وتوقعات المهرجانات الكبرى مثل WrestleMania و Royal Rumble.',
       promotion: 'WWE',
       accentColor: '#DC2626',
+      fontStyle: 'display',
+      cardStyle: 'banner',
     },
     {
       name: 'مجلس AEW و Dynamite',
       description: 'تحليلات مباريات النخبة، أخبار التعاقدات، وتغطية أسبوعية لعروض Dynamite و Collision.',
       promotion: 'AEW',
       accentColor: '#D97706',
+      fontStyle: 'classic',
+      cardStyle: 'rounded',
     },
     {
       name: 'نجوم المستقبل NXT',
       description: 'متابعة المواهب الصاعدة في NXT وتقييم النزالات القتالية الأسبوعية.',
       promotion: 'NXT',
-      accentColor: '#2563EB',
+      accentColor: '#000000',
+      fontStyle: 'mono',
+      cardStyle: 'sharp',
     },
     {
       name: 'أرشيف اللقطات والضربات القاضية',
       description: 'شارك أقوى اللقطات الكلاسيكية والحركات الجوية التي أشعلت الجماهير.',
       promotion: 'عام',
       accentColor: '#9333EA',
+      fontStyle: 'default',
+      cardStyle: 'glass',
     },
   ];
 
@@ -897,8 +1165,102 @@ export async function publishStarterCommunities(profile: PublicProfile): Promise
       description: item.description,
       promotion: item.promotion,
       accentColor: item.accentColor,
+      fontStyle: item.fontStyle,
+      cardStyle: item.cardStyle,
+      visibility: 'private',
     });
   }
+}
+
+export async function ensureAiReporterProfiles(): Promise<Record<string, PublicProfile>> {
+  const map: Record<string, PublicProfile> = {};
+  for (const persona of AI_REPORTER_PERSONAS) {
+    const ref = doc(db, 'publicProfiles', persona.uid);
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        map[persona.uid] = snap.data() as PublicProfile;
+      } else {
+        const payload = {
+          uid: persona.uid,
+          displayName: persona.displayName,
+          handle: persona.handle,
+          bio: persona.bio,
+          avatarUrl: persona.avatarUrl,
+          favoritePromotion: persona.favoritePromotion,
+          isVerified: true,
+          isPublic: true,
+          isAiBot: true,
+          followersCount: 1200,
+          followingCount: 0,
+          postsCount: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(ref, payload);
+        const createdSnap = await getDoc(ref);
+        map[persona.uid] = createdSnap.data() as PublicProfile;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `publicProfiles/${persona.uid}`);
+    }
+  }
+  return map;
+}
+
+export async function generateAndPublishAiNews(params: {
+  reporterId?: string;
+  topic?: string;
+  count?: number;
+  community?: Community | null;
+}): Promise<number> {
+  const response = await fetch('/api/ai/generate-news', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      reporterId: params.reporterId || 'all',
+      topic: params.topic || '',
+      count: params.count || 3,
+    }),
+  });
+
+  const data = (await response.json()) as {
+    error?: string;
+    posts?: Array<{
+      botId: string;
+      promotion: Promotion;
+      category: PostCategory;
+      content: string;
+    }>;
+  };
+
+  if (!response.ok || !data.posts || data.posts.length === 0) {
+    throw new Error(data.error || 'تعذر توليد أخبار الذكاء الاصطناعي.');
+  }
+
+  const botProfiles = await ensureAiReporterProfiles();
+  let published = 0;
+
+  for (const item of data.posts) {
+    const botProfile = botProfiles[item.botId] || Object.values(botProfiles)[0];
+    if (!botProfile) continue;
+    await createWrestlingPost({
+      profile: botProfile,
+      content: item.content,
+      promotion: item.promotion,
+      category: item.category,
+      clipUrl: '',
+      clipType: 'none',
+      communityId: params.community?.communityId || '',
+      communityName: params.community?.name || '',
+      communityVisibility: params.community?.visibility || 'public',
+      communityAllowedUserIds: params.community?.allowedUserIds || [],
+      authorIsAi: true,
+    });
+    published += 1;
+  }
+
+  return published;
 }
 
 export async function toggleFollowUser(

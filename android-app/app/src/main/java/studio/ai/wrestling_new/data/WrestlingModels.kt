@@ -19,6 +19,7 @@ object WrestlingLimits {
     const val MAX_CLIP_URL = 180000
     const val MAX_COMMUNITY_NAME = 60
     const val MAX_COMMUNITY_DESC = 240
+    const val MAX_COMMUNITY_ALLOWED_USERS = 100
     val HANDLE_REGEX = Regex("^[a-zA-Z0-9_]+$")
     val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
     const val ADMIN_EMAIL = "hammadaljohani5@gmail.com"
@@ -76,6 +77,74 @@ enum class ClipType(val wireValue: String) {
     }
 }
 
+enum class CommunityFontStyle(val wireValue: String, val label: String) {
+    DEFAULT("default", "خط قياسي"),
+    DISPLAY("display", "خط عريض بارز"),
+    CLASSIC("classic", "خط كلاسيكي فاخر"),
+    MONO("mono", "خط رقمي تقني");
+
+    companion object {
+        fun fromWire(value: String): CommunityFontStyle =
+            entries.firstOrNull { it.wireValue == value } ?: DEFAULT
+    }
+}
+
+enum class CommunityCardStyle(val wireValue: String, val label: String) {
+    ROUNDED("rounded", "بطاقة ناعمة"),
+    SHARP("sharp", "إطار حاد"),
+    BANNER("banner", "غلاف سينمائي"),
+    GLASS("glass", "بطاقة زجاجية");
+
+    companion object {
+        fun fromWire(value: String): CommunityCardStyle =
+            entries.firstOrNull { it.wireValue == value } ?: ROUNDED
+    }
+}
+
+data class AiReporterPersona(
+    val uid: String,
+    val displayName: String,
+    val handle: String,
+    val bio: String,
+    val favoritePromotion: String,
+    val avatarUrl: String
+)
+
+val AI_REPORTER_PERSONAS = listOf(
+    AiReporterPersona(
+        uid = "ai_ring_insider",
+        displayName = "مراسل الحلبة AI",
+        handle = "ai_ring_insider",
+        bio = "حساب ذكاء اصطناعي ينشر الأخبار العاجلة والكواليس من عروض WWE والمهرجانات الكبرى.",
+        favoritePromotion = "WWE",
+        avatarUrl = "/src/assets/images/clip_thumb_championship_1796821504276.jpg"
+    ),
+    AiReporterPersona(
+        uid = "ai_elite_pulse",
+        displayName = "نبض النخبة AI",
+        handle = "ai_elite_pulse",
+        bio = "حساب ذكاء اصطناعي متخصص في أخبار AEW و NJPW والتعاقدات ونزالات النخبة.",
+        favoritePromotion = "AEW",
+        avatarUrl = "/src/assets/images/arena_hero_banner_1796821502724.jpg"
+    ),
+    AiReporterPersona(
+        uid = "ai_saudi_arena",
+        displayName = "ملعب السعودية AI",
+        handle = "ai_saudi_arena",
+        bio = "حساب ذكاء اصطناعي لتغطية عروض المصارعة في المملكة العربية السعودية وموسم الرياض.",
+        favoritePromotion = "WWE",
+        avatarUrl = "/src/assets/images/promo_feature_graphic_1796828142436.jpg"
+    ),
+    AiReporterPersona(
+        uid = "ai_tactics_lab",
+        displayName = "محلل النزالات AI",
+        handle = "ai_tactics_lab",
+        bio = "حساب ذكاء اصطناعي للتحليل الفني وتوقعات الألقاب ومتابعة مواهب NXT و TNA.",
+        favoritePromotion = "NXT",
+        avatarUrl = "/src/assets/images/clip_thumb_slam_1796821504120.jpg"
+    )
+)
+
 data class PublicProfile(
     val uid: String = "",
     val displayName: String = "",
@@ -85,6 +154,7 @@ data class PublicProfile(
     val favoritePromotion: String = "WWE",
     val isVerified: Boolean = false,
     val isPublic: Boolean = true,
+    val isAiBot: Boolean = false,
     val followersCount: Long = 0,
     val followingCount: Long = 0,
     val postsCount: Long = 0,
@@ -98,10 +168,14 @@ data class Community(
     val description: String = "",
     val promotion: String = "WWE",
     val accentColor: String = "#DC2626",
+    val avatarUrl: String = "",
     val bannerUrl: String = "",
+    val fontStyle: String = "default",
+    val cardStyle: String = "rounded",
     val creatorId: String = "",
     val creatorName: String = "",
-    val visibility: String = "public",
+    val visibility: String = "private",
+    val allowedUserIds: List<String> = emptyList(),
     val membersCount: Long = 0,
     val postsCount: Long = 0,
     val createdAt: Timestamp? = null,
@@ -115,6 +189,7 @@ data class Post(
     val authorHandle: String = "",
     val authorAvatar: String = "",
     val authorVerified: Boolean = false,
+    val authorIsAi: Boolean = false,
     val content: String = "",
     val promotion: String = "WWE",
     val category: String = "breaking",
@@ -124,6 +199,7 @@ data class Post(
     val communityId: String = "",
     val communityName: String = "",
     val visibility: String = "public",
+    val allowedUserIds: List<String> = emptyList(),
     val likesCount: Long = 0,
     val repostsCount: Long = 0,
     val commentsCount: Long = 0,

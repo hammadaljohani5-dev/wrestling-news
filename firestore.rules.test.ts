@@ -133,4 +133,23 @@ export const dirtyDozenSuite: DirtyDozenCase[] = [
       membersCount: 500,
     },
   },
+  {
+    id: 13,
+    name: 'Non-Admin Community Creation',
+    targetPath: 'communities/comm_unauthorized',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: {
+      communityId: 'comm_unauthorized',
+      creatorId: 'member_uid',
+      visibility: 'private',
+    },
+  },
+  {
+    id: 14,
+    name: 'Unauthorized Private Community Read',
+    targetPath: 'communities/comm_private_1',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
 ];

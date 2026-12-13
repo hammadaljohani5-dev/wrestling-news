@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   BadgeCheck,
   Bookmark,
+  Bot,
   Check,
   Heart,
   MessageCircle,
@@ -79,7 +80,7 @@ export function PostCard({
               e.stopPropagation();
               onSelectHashtag(part);
             }}
-            className="text-[var(--app-accent)] hover:underline font-medium cursor-pointer"
+            className="text-[var(--app-accent-ink)] hover:underline font-medium cursor-pointer"
           >
             {part}
           </button>
@@ -108,7 +109,7 @@ export function PostCard({
                 onSelectCommunity(post.communityId);
               }
             }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--app-accent-soft)] text-[var(--app-accent)] text-[11px] font-bold hover:opacity-85 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--app-accent-soft)] text-[var(--app-accent-ink)] text-[11px] font-bold hover:opacity-85 cursor-pointer"
           >
             <Users className="w-3 h-3" />
             <span>{post.communityName}</span>
@@ -120,7 +121,7 @@ export function PostCard({
         <button
           type="button"
           onClick={() => onSelectAuthor(post.authorId)}
-          className="shrink-0 self-start cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)]"
+          className="shrink-0 self-start cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent-border)]"
           aria-label={`عرض ملف ${post.authorName}`}
         >
           <Avatar src={post.authorAvatar} name={post.authorName} size="md" />
@@ -140,11 +141,17 @@ export function PostCard({
                   <BadgeCheck className="w-4 h-4 text-amber-500 shrink-0" />
                 )}
               </button>
+              {post.authorIsAi && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[10px] font-bold">
+                  <Bot className="w-3 h-3" />
+                  <span>AI</span>
+                </span>
+              )}
               <span className="text-xs text-zinc-500 font-mono-tabular truncate" dir="ltr">
                 @{post.authorHandle}
               </span>
               <span className="text-zinc-400 dark:text-zinc-600" aria-hidden="true">·</span>
-              <span className="text-xs font-display font-bold tracking-wide text-[var(--app-accent)]">
+              <span className="text-xs font-display font-bold tracking-wide text-[var(--app-accent-ink)]">
                 {post.promotion}
               </span>
               <span className="text-zinc-400 dark:text-zinc-600" aria-hidden="true">·</span>
@@ -230,12 +237,12 @@ export function PostCard({
               onClick={() => onLike(post)}
               className={`inline-flex items-center gap-1.5 min-h-[44px] px-2.5 rounded-lg text-xs transition-colors cursor-pointer ${
                 isLiked
-                  ? 'text-[var(--app-accent)] font-semibold'
-                  : 'text-zinc-500 hover:text-[var(--app-accent)] hover:bg-[var(--app-accent-soft)]'
+                  ? 'text-[var(--app-accent-ink)] font-semibold'
+                  : 'text-zinc-500 hover:text-[var(--app-accent-ink)] hover:bg-[var(--app-accent-soft)]'
               }`}
               aria-label="إعجاب"
             >
-              <Heart className={`w-[18px] h-[18px] ${isLiked ? 'fill-[var(--app-accent)]' : ''}`} />
+              <Heart className={`w-[18px] h-[18px] ${isLiked ? 'fill-[var(--app-accent-ink)]' : ''}`} />
               <span className="font-mono-tabular">{formatCountAr(post.likesCount)}</span>
             </button>
 

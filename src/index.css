@@ -4,23 +4,30 @@
 @layer base {
   :root {
     --font-sans: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
-    --font-display: 'Barlow Condensed', 'IBM Plex Sans Arabic', sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-display: 'Barlow Condensed', 'Cairo', 'IBM Plex Sans Arabic', sans-serif;
+    --font-classic: 'Amiri', Georgia, serif;
+    --font-cairo: 'Cairo', 'IBM Plex Sans Arabic', sans-serif;
+    --font-mono: 'JetBrains Mono', 'IBM Plex Sans Arabic', monospace;
+    --app-font-active: var(--font-sans);
     --app-accent: #dc2626;
     --app-accent-hover: #b91c1c;
     --app-accent-soft: rgba(220, 38, 38, 0.12);
     --app-accent-on: #ffffff;
+    --app-accent-ink: #dc2626;
+    --app-accent-border: #dc2626;
+    --app-radius-btn: 0.625rem;
+    --app-radius-card: 1rem;
   }
 
   html {
-    font-family: var(--font-sans);
+    font-family: var(--app-font-active);
     scroll-behavior: smooth;
   }
 
   body {
     margin: 0;
     min-height: 100vh;
-    font-family: var(--font-sans);
+    font-family: var(--app-font-active);
   }
 }
 
@@ -31,6 +38,30 @@
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.comm-font-default {
+  font-family: var(--font-sans);
+}
+
+.comm-font-display {
+  font-family: var(--font-cairo);
+}
+
+.comm-font-classic {
+  font-family: var(--font-classic);
+}
+
+.comm-font-mono {
+  font-family: var(--font-mono);
+}
+
+.app-btn-shape {
+  border-radius: var(--app-radius-btn);
+}
+
+.app-card-shape {
+  border-radius: var(--app-radius-card);
 }
 
 .tabular-nums {

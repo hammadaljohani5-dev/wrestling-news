@@ -124,6 +124,8 @@ export function PostComposer({
         clipType,
         communityId: targetCommunity?.communityId || '',
         communityName: targetCommunity?.name || '',
+        communityVisibility: targetCommunity?.visibility || 'public',
+        communityAllowedUserIds: targetCommunity?.allowedUserIds || [],
       });
       setContent('');
       clearMedia();

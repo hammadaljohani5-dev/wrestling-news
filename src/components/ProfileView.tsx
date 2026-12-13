@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   ArrowRight,
   BadgeCheck,
+  Bot,
   Camera,
   CheckCircle2,
   Edit3,
@@ -337,8 +338,8 @@ export function ProfileView({
                 onClick={onOpenColorPicker}
                 className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-bold text-zinc-900 dark:text-zinc-100 transition-colors cursor-pointer"
               >
-                <Palette className="w-3.5 h-3.5 text-[var(--app-accent)]" />
-                <span>لون التطبيق</span>
+                <Palette className="w-3.5 h-3.5 text-[var(--app-accent-ink)]" />
+                <span>المظهر والألوان</span>
               </button>
             )}
 
@@ -355,10 +356,10 @@ export function ProfileView({
               <button
                 type="button"
                 onClick={() => onToggleFollow(viewedProfile.uid)}
-                className={`inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 app-btn-shape text-xs font-bold transition-colors cursor-pointer ${
                   isFollowing
                     ? 'border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 hover:border-red-500 hover:text-red-500'
-                    : 'bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)]'
+                    : 'border border-[var(--app-accent-border)] bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)]'
                 }`}
               >
                 {isFollowing ? <UserCheck className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
@@ -369,11 +370,17 @@ export function ProfileView({
         </div>
 
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
               {viewedProfile.displayName}
             </h1>
             {viewedProfile.isVerified && <BadgeCheck className="w-5 h-5 text-amber-500" />}
+            {viewedProfile.isAiBot && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-400 text-[11px] font-bold">
+                <Bot className="w-3.5 h-3.5" />
+                <span>حساب ذكاء اصطناعي</span>
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
             <span className="font-mono-tabular" dir="ltr">
@@ -382,7 +389,7 @@ export function ProfileView({
             <span aria-hidden="true">·</span>
             <span>
               الاتحاد المفضل:{' '}
-              <strong className="font-display text-[var(--app-accent)]">
+              <strong className="font-display text-[var(--app-accent-ink)]">
                 {viewedProfile.favoritePromotion === 'ALL' ? 'الكل' : viewedProfile.favoritePromotion}
               </strong>
             </span>
