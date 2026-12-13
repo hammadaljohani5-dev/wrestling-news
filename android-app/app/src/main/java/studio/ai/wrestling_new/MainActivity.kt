@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -110,6 +112,7 @@ import studio.ai.wrestling_new.ui.components.PostCard
 import studio.ai.wrestling_new.ui.components.ProfileScreen
 import studio.ai.wrestling_new.ui.components.UserAvatar
 import studio.ai.wrestling_new.ui.components.WrestlingBrandMark
+import studio.ai.wrestling_new.ui.components.WrestlingQuizScreen
 import studio.ai.wrestling_new.ui.theme.AppAppearanceConfig
 import studio.ai.wrestling_new.ui.theme.BottomNavStyle
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
@@ -315,6 +318,24 @@ private fun WrestlingNewsNativeApp(
                                 }
                             }
                             Surface(
+                                onClick = { viewModel.setNavTab(NavTab.GAME) },
+                                shape = CircleShape,
+                                color = if (state.navTab == NavTab.GAME) {
+                                    if (accent.isUltraDark) accent.border.copy(alpha = 0.45f) else accent.primary.copy(alpha = 0.14f)
+                                } else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Icon(
+                                        imageVector = if (state.navTab == NavTab.GAME) Icons.Filled.SportsEsports else Icons.Outlined.SportsEsports,
+                                        contentDescription = "لعبة الأخبار",
+                                        tint = if (state.navTab == NavTab.GAME) accent.bright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Surface(
                                 onClick = { viewModel.setNavTab(NavTab.BOOKMARKS) },
                                 shape = CircleShape,
                                 color = if (state.navTab == NavTab.BOOKMARKS) {
@@ -390,7 +411,7 @@ private fun WrestlingNewsNativeApp(
             }
         },
         floatingActionButton = {
-            if (state.navTab != NavTab.PROFILE && !(state.navTab == NavTab.COMMUNITIES && activeCommunity == null)) {
+            if (state.navTab != NavTab.PROFILE && state.navTab != NavTab.GAME && !(state.navTab == NavTab.COMMUNITIES && activeCommunity == null)) {
                 val fabShape = RoundedCornerShape(appearance.cardRadiusDp.dp)
                 FloatingActionButton(
                     onClick = {
@@ -462,7 +483,10 @@ private fun WrestlingNewsNativeApp(
                             add(Triple(NavTab.HOME, Icons.Filled.Home, Icons.Outlined.Home))
                             add(Triple(NavTab.EXPLORE, Icons.Filled.Explore, Icons.Outlined.Explore))
                             add(Triple(NavTab.COMMUNITIES, Icons.Filled.Groups, Icons.Outlined.Groups))
-                            add(Triple(NavTab.CLIPS, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary))
+                            if (!state.showBottomBookmarks) {
+                                add(Triple(NavTab.CLIPS, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary))
+                            }
+                            add(Triple(NavTab.GAME, Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports))
                             if (state.showBottomBookmarks) {
                                 add(Triple(NavTab.BOOKMARKS, Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder))
                             }
@@ -638,6 +662,12 @@ private fun WrestlingNewsNativeApp(
                         onRequireAuth = viewModel::openAuthDialog
                     )
                 }
+            } else if (state.navTab == NavTab.GAME) {
+                WrestlingQuizScreen(
+                    progressByLevel = state.quizProgress,
+                    onAnswerRecorded = viewModel::recordQuizAnswer,
+                    onResetLevel = viewModel::resetQuizLevel
+                )
             } else {
                 when (state.navTab) {
                     NavTab.HOME -> {
@@ -770,7 +800,7 @@ private fun WrestlingNewsNativeApp(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
                     }
 
-                    NavTab.COMMUNITIES, NavTab.PROFILE -> Unit
+                    NavTab.COMMUNITIES, NavTab.PROFILE, NavTab.GAME -> Unit
                 }
 
                 when {

@@ -30,6 +30,7 @@ enum class NavTab(val label: String) {
     EXPLORE("استكشف"),
     COMMUNITIES("المجتمعات"),
     CLIPS("اللقطات"),
+    GAME("اللعبة"),
     BOOKMARKS("المحفوظات"),
     PROFILE("ملفي")
 }

@@ -5,7 +5,7 @@ export type FavoritePromotion = 'WWE' | 'AEW' | 'NXT' | 'NJPW' | 'TNA' | 'ALL';
 export type PostCategory = 'breaking' | 'clip' | 'analysis' | 'rumor';
 export type ClipType = 'none' | 'uploaded' | 'youtube' | 'direct_video' | 'image';
 
-export type NavTab = 'home' | 'explore' | 'communities' | 'clips' | 'bookmarks' | 'profile';
+export type NavTab = 'home' | 'explore' | 'communities' | 'clips' | 'game' | 'bookmarks' | 'profile';
 export type FeedFilterTab = 'latest' | 'following' | 'clips' | 'breaking' | 'top';
 
 export type AppFontStyle = 'default' | 'display' | 'classic' | 'mono';

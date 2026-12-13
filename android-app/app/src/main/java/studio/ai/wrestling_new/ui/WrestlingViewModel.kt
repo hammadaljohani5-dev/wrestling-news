@@ -58,6 +58,7 @@ import studio.ai.wrestling_new.data.Post
 import studio.ai.wrestling_new.data.PostCategory
 import studio.ai.wrestling_new.data.PromotionFilter
 import studio.ai.wrestling_new.data.PublicProfile
+import studio.ai.wrestling_new.data.QuizLevelProgress
 import studio.ai.wrestling_new.data.RestAuthSession
 import studio.ai.wrestling_new.data.UserInteractions
 import studio.ai.wrestling_new.data.WrestlingRepository
@@ -66,6 +67,8 @@ import studio.ai.wrestling_new.ui.theme.AppFontStyle
 import studio.ai.wrestling_new.ui.theme.AppShapeStyle
 import studio.ai.wrestling_new.ui.theme.BottomNavStyle
 import studio.ai.wrestling_new.ui.theme.DEFAULT_ACCENT_COLOR_ARGB
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import kotlin.math.max
@@ -122,7 +125,8 @@ data class WrestlingUiState(
     val authStep: String = "",
     val pendingVerificationEmail: String? = null,
     val appSha1: String = "",
-    val appSha256: String = ""
+    val appSha256: String = "",
+    val quizProgress: Map<Int, QuizLevelProgress> = emptyMap()
 )
 
 class WrestlingViewModel(application: Application) : AndroidViewModel(application) {
@@ -139,7 +143,8 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             bottomNavStyle = BottomNavStyle.fromWire(prefs.getString("bottom_nav_style", "glass").orEmpty()),
             showBottomBookmarks = prefs.getBoolean("show_bottom_bookmarks", false),
             appSha1 = readAppFingerprint(application, "SHA-1"),
-            appSha256 = readAppFingerprint(application, "SHA-256")
+            appSha256 = readAppFingerprint(application, "SHA-256"),
+            quizProgress = loadQuizProgress(prefs)
         )
     )
     val uiState: StateFlow<WrestlingUiState> = _uiState.asStateFlow()
@@ -1912,6 +1917,88 @@ class WrestlingViewModel(application: Application) : AndroidViewModel(applicatio
             }.onFailure { err ->
                 _uiState.update { it.copy(bannerMessage = err.message ?: "تعذر تحديث الملف الشخصي.") }
             }
+        }
+    }
+
+    fun recordQuizAnswer(
+        level: Int,
+        questionId: String,
+        isCorrect: Boolean,
+        roundScore: Int,
+        streak: Int
+    ) {
+        _uiState.update { state ->
+            val current = state.quizProgress[level] ?: QuizLevelProgress()
+            val updated = current.copy(
+                seenIds = current.seenIds + questionId,
+                bestScore = max(current.bestScore, roundScore),
+                bestStreak = max(current.bestStreak, streak),
+                totalAnswered = current.totalAnswered + 1,
+                totalCorrect = current.totalCorrect + if (isCorrect) 1 else 0
+            )
+            val nextMap = state.quizProgress.toMutableMap().apply { put(level, updated) }
+            saveQuizProgress(prefs, nextMap)
+            state.copy(quizProgress = nextMap)
+        }
+    }
+
+    fun resetQuizLevel(level: Int) {
+        _uiState.update { state ->
+            val current = state.quizProgress[level] ?: QuizLevelProgress()
+            val nextMap = state.quizProgress.toMutableMap().apply {
+                put(level, current.copy(seenIds = emptySet()))
+            }
+            saveQuizProgress(prefs, nextMap)
+            state.copy(quizProgress = nextMap)
+        }
+    }
+
+    private fun loadQuizProgress(
+        sharedPrefs: android.content.SharedPreferences
+    ): Map<Int, QuizLevelProgress> {
+        val defaults = (1..4).associateWith { QuizLevelProgress() }.toMutableMap()
+        val raw = sharedPrefs.getString("wn_quiz_progress_v1", null) ?: return defaults
+        runCatching {
+            val root = JSONObject(raw)
+            (1..4).forEach { lvl ->
+                val obj = root.optJSONObject(lvl.toString()) ?: return@forEach
+                val seenArr = obj.optJSONArray("seenIds") ?: JSONArray()
+                val seen = buildSet {
+                    for (i in 0 until seenArr.length()) {
+                        val id = seenArr.optString(i)
+                        if (id.isNotBlank()) add(id)
+                    }
+                }
+                defaults[lvl] = QuizLevelProgress(
+                    seenIds = seen,
+                    bestScore = obj.optInt("bestScore", 0),
+                    bestStreak = obj.optInt("bestStreak", 0),
+                    totalAnswered = obj.optInt("totalAnswered", 0),
+                    totalCorrect = obj.optInt("totalCorrect", 0)
+                )
+            }
+        }
+        return defaults
+    }
+
+    private fun saveQuizProgress(
+        sharedPrefs: android.content.SharedPreferences,
+        map: Map<Int, QuizLevelProgress>
+    ) {
+        runCatching {
+            val root = JSONObject()
+            (1..4).forEach { lvl ->
+                val entry = map[lvl] ?: QuizLevelProgress()
+                val obj = JSONObject().apply {
+                    put("seenIds", JSONArray(entry.seenIds.toList()))
+                    put("bestScore", entry.bestScore)
+                    put("bestStreak", entry.bestStreak)
+                    put("totalAnswered", entry.totalAnswered)
+                    put("totalCorrect", entry.totalCorrect)
+                }
+                root.put(lvl.toString(), obj)
+            }
+            sharedPrefs.edit().putString("wn_quiz_progress_v1", root.toString()).apply()
         }
     }
 

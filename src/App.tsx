@@ -9,6 +9,7 @@ import {
   EyeOff,
   Feather,
   Flame,
+  Gamepad2,
   Home,
   Loader2,
   LogIn,
@@ -36,6 +37,7 @@ import { ComposeModal } from './components/ComposeModal';
 import { CommunitiesView } from './components/CommunitiesView';
 import { ColorPickerModal } from './components/ColorPickerModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { WrestlingQuizGame } from './components/WrestlingQuizGame';
 import {
   auth,
   getFirebaseAuthErrorAr,
@@ -679,6 +681,7 @@ function WrestlingNewsApp() {
     { id: 'explore', label: 'استكشف', icon: Compass },
     { id: 'communities', label: 'المجتمعات', icon: Users },
     { id: 'clips', label: 'اللقطات', icon: Clapperboard },
+    { id: 'game', label: 'لعبة الأخبار', icon: Gamepad2 },
     { id: 'bookmarks', label: 'المحفوظات', icon: Bookmark },
     { id: 'profile', label: 'ملفي', icon: UserIcon },
   ];
@@ -688,7 +691,7 @@ function WrestlingNewsApp() {
         { id: 'home', label: 'الرئيسية', icon: Home },
         { id: 'explore', label: 'استكشف', icon: Compass },
         { id: 'communities', label: 'المجتمعات', icon: Users },
-        { id: 'clips', label: 'اللقطات', icon: Clapperboard },
+        { id: 'game', label: 'اللعبة', icon: Gamepad2 },
         { id: 'bookmarks', label: 'المحفوظات', icon: Bookmark },
         { id: 'profile', label: 'ملفي', icon: UserIcon },
       ]
@@ -697,6 +700,7 @@ function WrestlingNewsApp() {
         { id: 'explore', label: 'استكشف', icon: Compass },
         { id: 'communities', label: 'المجتمعات', icon: Users },
         { id: 'clips', label: 'اللقطات', icon: Clapperboard },
+        { id: 'game', label: 'اللعبة', icon: Gamepad2 },
         { id: 'profile', label: 'ملفي', icon: UserIcon },
       ];
 
@@ -723,6 +727,17 @@ function WrestlingNewsApp() {
 
         <div className="flex items-center gap-1.5 shrink-0">
           <PWAInstallButton compact />
+          <button
+            type="button"
+            onClick={() => setNavTab('game')}
+            aria-label="لعبة أخبار المصارعة"
+            title="لعبة أخبار المصارعة"
+            className={`min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer ${
+              navTab === 'game' ? 'text-[var(--app-accent-ink)]' : 'text-zinc-600 dark:text-zinc-300'
+            }`}
+          >
+            <Gamepad2 className="w-4 h-4" />
+          </button>
           {isAdmin && (
             <button
               type="button"
@@ -1233,6 +1248,9 @@ function WrestlingNewsApp() {
             />
           )}
 
+          {/* WRESTLING QUIZ GAME VIEW */}
+          {navTab === 'game' && <WrestlingQuizGame />}
+
           {/* BOOKMARKS VIEW */}
           {navTab === 'bookmarks' && (
             <div>
@@ -1370,9 +1388,7 @@ function WrestlingNewsApp() {
 
       {/* Mobile Fixed Bottom Nav (Customizable Options & Appearance) */}
       <nav
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 border-t grid ${
-          showBottomBookmarks ? 'grid-cols-6' : 'grid-cols-5'
-        } items-center ${
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 border-t grid grid-cols-6 items-center ${
           bottomNavStyle === 'accent'
             ? 'bg-[var(--app-accent)] border-[var(--app-accent-border)] text-[var(--app-accent-on)]'
             : bottomNavStyle === 'solid'
