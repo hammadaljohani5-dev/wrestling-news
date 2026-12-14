@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,7 +75,7 @@ import studio.ai.wrestling_new.data.QuizLevelProgress
 import studio.ai.wrestling_new.data.QuizQuestion
 import studio.ai.wrestling_new.data.WrestlingQuizBank
 import studio.ai.wrestling_new.ui.theme.ChampionshipGold
-import studio.ai.wrestling_new.ui.theme.EmeraldWin
+import studio.ai.wrestling_new.ui.theme.EmeraldAction
 import studio.ai.wrestling_new.ui.theme.appAccent
 import studio.ai.wrestling_new.ui.theme.appAppearance
 import kotlin.math.max
@@ -264,7 +265,9 @@ fun WrestlingQuizScreen(
             val currentQ = roundQuestions.getOrNull(questionIndex)
             val levelInfo = QUIZ_LEVELS.firstOrNull { it.id == activeLevelId } ?: QUIZ_LEVELS.first()
             if (currentQ == null) {
-                screen = QuizScreenState.TITLE_MENU
+                LaunchedEffect(Unit) {
+                    screen = QuizScreenState.TITLE_MENU
+                }
                 return
             }
             val totalInRound = roundQuestions.size
@@ -447,19 +450,19 @@ fun WrestlingQuizScreen(
 
                                 val containerColor = when {
                                     !isAnswered -> MaterialTheme.colorScheme.background
-                                    isThisCorrect -> EmeraldWin.copy(alpha = 0.14f)
+                                    isThisCorrect -> EmeraldAction.copy(alpha = 0.14f)
                                     isThisSelected -> Color(0xFFDC2626).copy(alpha = 0.14f)
                                     else -> MaterialTheme.colorScheme.background.copy(alpha = 0.55f)
                                 }
                                 val borderColor = when {
                                     !isAnswered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)
-                                    isThisCorrect -> EmeraldWin
+                                    isThisCorrect -> EmeraldAction
                                     isThisSelected -> Color(0xFFDC2626)
                                     else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                 }
                                 val badgeColor = when {
                                     !isAnswered -> MaterialTheme.colorScheme.surfaceVariant
-                                    isThisCorrect -> EmeraldWin
+                                    isThisCorrect -> EmeraldAction
                                     isThisSelected -> Color(0xFFDC2626)
                                     else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                 }
@@ -531,7 +534,7 @@ fun WrestlingQuizScreen(
                                             Icon(
                                                 imageVector = Icons.Filled.CheckCircle,
                                                 contentDescription = null,
-                                                tint = EmeraldWin,
+                                                tint = EmeraldAction,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         } else if (isAnswered && isThisSelected && !isThisCorrect) {
@@ -701,7 +704,7 @@ fun WrestlingQuizScreen(
                                 SummaryStatBox(
                                     label = "الصحيحة",
                                     value = "$roundCorrect / $totalInRound",
-                                    valueColor = EmeraldWin,
+                                    valueColor = EmeraldAction,
                                     modifier = Modifier.weight(1f)
                                 )
                                 SummaryStatBox(

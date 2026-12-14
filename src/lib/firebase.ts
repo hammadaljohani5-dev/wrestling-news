@@ -77,18 +77,70 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+async function verifyFirebaseConfigViaRest(): Promise<boolean> {
+  if (typeof fetch === 'undefined') return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId
+    )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    if (res.status === 200 || res.status === 403) {
+      return true;
+    }
+    if (res.status === 400) {
+      return false;
+    }
+    if (res.status === 404) {
+      const body = await res.text().catch(() => '');
+      if (body.includes('does not exist') || body.includes('NOT_FOUND')) {
+        const lower = body.toLowerCase();
+        return !lower.includes('database') && !lower.includes('project');
+      }
+    }
+    return true;
+  } catch {
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      const configValid = await verifyFirebaseConfigViaRest();
+      if (!configValid) {
+        console.error('Please check your Firebase configuration.');
+      }
     }
   }
 }
 
-testConnection();
+function scheduleConnectionTest() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    void testConnection();
+    return;
+  }
+  const run = () => {
+    window.setTimeout(() => {
+      void testConnection();
+    }, 800);
+  };
+  if (document.readyState === 'complete') {
+    run();
+  } else {
+    window.addEventListener('load', run, { once: true });
+  }
+}
+
+scheduleConnectionTest();
 
 export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);

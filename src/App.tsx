@@ -130,6 +130,8 @@ function WrestlingNewsApp() {
   });
   const [seedingStarter, setSeedingStarter] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [feedOfflineStalled, setFeedOfflineStalled] = useState(false);
+  const [feedRetryTick, setFeedRetryTick] = useState(0);
 
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [aiReporterId, setAiReporterId] = useState<string>('all');
@@ -229,13 +231,41 @@ function WrestlingNewsApp() {
   // Subscribe to public wrestling feed, communities & load profiles directory
   useEffect(() => {
     if (!authReady) return;
+    setFeedOfflineStalled(false);
+
+    const handleOnline = () => {
+      setFeedRetryTick((tick) => tick + 1);
+    };
+    window.addEventListener('online', handleOnline);
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setPostsLoading(false);
+      setFeedOfflineStalled(true);
+      return () => {
+        window.removeEventListener('online', handleOnline);
+      };
+    }
+
     setPostsLoading(true);
+    let settled = false;
+    const loadingGuardTimer = window.setTimeout(() => {
+      if (!settled) {
+        setPostsLoading(false);
+        setFeedOfflineStalled(true);
+      }
+    }, 11000);
+
     const unsubscribePosts = subscribePublicPosts(
       (list) => {
+        settled = true;
+        window.clearTimeout(loadingGuardTimer);
         setPosts(list);
         setPostsLoading(false);
+        setFeedOfflineStalled(false);
       },
       (err) => {
+        settled = true;
+        window.clearTimeout(loadingGuardTimer);
         setBannerError(err.message);
         setPostsLoading(false);
       }
@@ -259,10 +289,12 @@ function WrestlingNewsApp() {
       });
 
     return () => {
+      window.removeEventListener('online', handleOnline);
+      window.clearTimeout(loadingGuardTimer);
       unsubscribePosts();
       unsubscribeCommunities();
     };
-  }, [authReady, currentProfile?.uid, isAdmin]);
+  }, [authReady, currentProfile?.uid, isAdmin, feedRetryTick]);
 
   // Subscribe to selected community's private posts when viewing a community
   useEffect(() => {
@@ -1037,15 +1069,37 @@ function WrestlingNewsApp() {
                   </div>
                   <div className="space-y-1">
                     <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                      لا توجد مشاركات مطابقة حالياً
+                      {posts.length === 0 && feedOfflineStalled
+                        ? 'تعذر الاتصال بخادم الأخبار حالياً'
+                        : 'لا توجد مشاركات مطابقة حالياً'}
                     </h3>
                     <p className="text-sm text-zinc-500 max-w-sm mx-auto">
-                      {posts.length === 0
-                        ? 'كن أول من يطلق تغطية أخبار المصارعة واللقطات هنا.'
-                        : 'جرب تغيير فلتر الاتحاد أو التبويب لعرض المزيد من الأخبار.'}
+                      {posts.length === 0 && feedOfflineStalled
+                        ? 'قد يكون الاتصال بالإنترنت ضعيفاً أو محجوباً مؤقتاً. يمكنك إعادة المحاولة أو الاستمتاع بلعبة أخبار المصارعة دون اتصال.'
+                        : posts.length === 0
+                          ? 'كن أول من يطلق تغطية أخبار المصارعة واللقطات هنا.'
+                          : 'جرب تغيير فلتر الاتحاد أو التبويب لعرض المزيد من الأخبار.'}
                     </p>
                   </div>
-                  {posts.length === 0 && (
+                  {posts.length === 0 && feedOfflineStalled ? (
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setFeedRetryTick((tick) => tick + 1)}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[var(--app-accent)] hover:bg-[var(--app-accent-hover)] text-[var(--app-accent-on)] text-xs font-bold cursor-pointer"
+                      >
+                        <span>إعادة الاتصال بالأخبار</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNavTab('game')}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-xs font-bold cursor-pointer"
+                      >
+                        <Gamepad2 className="w-4 h-4 text-[var(--app-accent)]" />
+                        <span>العب مسابقة الأخبار</span>
+                      </button>
+                    </div>
+                  ) : posts.length === 0 && (
                     <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                       {currentProfile ? (
                         <button
